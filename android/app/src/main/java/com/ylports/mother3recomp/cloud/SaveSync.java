@@ -1,11 +1,9 @@
 package com.ylports.mother3recomp.cloud;
 
+import com.ylports.mother3recomp.AppFiles;
+
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -135,7 +133,8 @@ public final class SaveSync {
                 backup(remoteData, "cloud-before-upload");
             }
             try {
-                CloudProvider.RemoteSave uploaded = provider.upload(local, remote);
+                CloudProvider.RemoteSave uploaded =
+                    provider.upload(local, remote, choice == Choice.KEEP_DEVICE);
                 store.put(key, uploaded.hash != null ? uploaded.hash : localHash);
             } catch (CloudProvider.ConflictException conflict) {
                 return new Result(Outcome.CONFLICT, conflict.getMessage());
@@ -157,6 +156,7 @@ public final class SaveSync {
         if (local != null) backup(local, "before-download");
         writeAtomically(saveFile, data);
         store.put(key, remoteHash);
+        provider.downloaded(remote);
         return new Result(Outcome.DOWNLOADED, "Downloaded the cloud save"
             + (local != null ? " (previous save backed up)." : "."));
     }
@@ -166,9 +166,16 @@ public final class SaveSync {
             throw new IOException("Cannot create " + backupDir);
         }
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
-        writeAtomically(new File(backupDir, saveFile.getName() + "." + stamp + "." + reason + ".bak"),
-            data);
-        File[] all = backupDir.listFiles((dir, name) -> name.startsWith(saveFile.getName() + "."));
+        String prefix = saveFile.getName() + "." + stamp;
+        // Two backups within one second (a conflict resolved at once) must not
+        // overwrite each other; the suffix keeps names sorting by time.
+        File target = new File(backupDir, prefix + "." + reason + ".bak");
+        for (int n = 2; target.exists(); ++n) {
+            target = new File(backupDir, prefix + "_" + n + "." + reason + ".bak");
+        }
+        writeAtomically(target, data);
+        File[] all = backupDir.listFiles((dir, name) -> name.startsWith(saveFile.getName() + ".")
+            && name.endsWith(".bak"));
         if (all != null && all.length > BACKUPS_KEPT) {
             Arrays.sort(all, (a, b) -> a.getName().compareTo(b.getName()));
             for (int i = 0; i < all.length - BACKUPS_KEPT; ++i) all[i].delete();
@@ -176,36 +183,18 @@ public final class SaveSync {
     }
 
     static void writeAtomically(File target, byte[] data) throws IOException {
-        File parent = target.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Cannot create " + parent);
-        }
-        File temp = new File(target.getPath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(temp)) {
-            out.write(data);
-            out.getFD().sync();
-        }
-        if (!temp.renameTo(target)) {
-            temp.delete();
-            throw new IOException("Cannot write " + target);
-        }
+        AppFiles.writeAtomically(target, data);
     }
 
     static byte[] readFile(File file) throws IOException {
-        return CloudHttp.readAll(new FileInputStream(file));
+        return AppFiles.readAll(file);
     }
 
     static byte[] digest(String algorithm, byte[] data) {
-        try {
-            return MessageDigest.getInstance(algorithm).digest(data);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+        return AppFiles.digest(algorithm, data);
     }
 
     static String hex(byte[] bytes) {
-        StringBuilder out = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) out.append(String.format(Locale.US, "%02x", b & 0xff));
-        return out.toString();
+        return AppFiles.hex(bytes);
     }
 }

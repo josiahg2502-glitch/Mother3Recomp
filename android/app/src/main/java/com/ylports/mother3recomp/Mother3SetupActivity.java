@@ -102,10 +102,24 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         gameConfig = GbaGameConfig.load(this);
         // Before PLAY: the engine resumes only markers that name the battery save.
         SuspendMarker.upgrade(getFilesDir(), gameConfig.romFile);
+        String version = appVersion();
+        // Any ROM the app accepts may be the one in the player's RomM library.
+        java.util.List<String> otherSha1s = new java.util.ArrayList<>();
+        for (int i = 1; i < gameConfig.romSha1.length; ++i) otherSha1s.add(gameConfig.romSha1[i].trim());
+        if (!gameConfig.romPatchSourceSha1.isEmpty()) otherSha1s.add(gameConfig.romPatchSourceSha1);
         cloudSaves = new CloudSaves(this, gameConfig.romFile,
-            gameConfig.romSha1.length > 0 ? gameConfig.romSha1[0] : "",
-            this::redraw);
+            gameConfig.romSha1.length > 0 ? gameConfig.romSha1[0].trim() : "",
+            otherSha1s, version, this::redraw);
         super.onCreate(savedInstanceState);
+    }
+
+    private String appVersion() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name != null ? name : "unknown";
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            return "unknown";  // the running package always exists
+        }
     }
 
     @Override
@@ -234,17 +248,38 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
      * suspended game when Continue resumes one, else from the in-game save
      * (its slot with the most play time).
      */
+    /** What fileCard() read last, kept while the files it came from are unchanged. */
+    private String cardKey;
+    private GameCard cachedCard;
+    private final List<Bitmap> cachedFaces = new ArrayList<>();
+
     private View fileCard(boolean suspended) {
         File rom = new File(getFilesDir(), "roms/" + gameConfig.romFile);
-        GameCard card = suspended ? GameCard.fromSuspendState(suspendState(), rom) : null;
-        String when = suspended ? "Suspended " + when(suspendState().lastModified()) : null;
-        if (card == null && !suspended) {
-            for (int slot = 0; slot < 2; ++slot) {
-                GameCard saved = GameCard.fromSave(saveFile(), slot, rom);
-                if (saved != null && (card == null || saved.playFrames > card.playFrames)) card = saved;
+        // Home is rebuilt on every return to this screen; the suspend state,
+        // the battery save and the ROM are read again only once one changed.
+        final String key = suspended + "|" + suspendState().lastModified() + "|"
+            + saveFile().lastModified() + "|" + saveFile().length() + "|" + rom.lastModified();
+        if (!key.equals(cardKey)) {
+            GameCard found = suspended ? GameCard.fromSuspendState(suspendState(), rom) : null;
+            if (found == null && !suspended) {
+                for (int slot = 0; slot < 2; ++slot) {
+                    GameCard saved = GameCard.fromSave(saveFile(), slot, rom);
+                    if (saved != null && (found == null || saved.playFrames > found.playFrames)) found = saved;
+                }
             }
-            if (card != null) when = "Saved " + when(saveFile().lastModified());
+            cachedFaces.clear();
+            if (found != null) {
+                for (int number : found.party) {
+                    Bitmap face = Portraits.load(rom, number);
+                    if (face != null) cachedFaces.add(face);
+                }
+            }
+            cachedCard = found;
+            cardKey = key;
         }
+        GameCard card = cachedCard;
+        String when = suspended ? "Suspended " + when(suspendState().lastModified())
+            : card != null ? "Saved " + when(saveFile().lastModified()) : null;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -264,9 +299,7 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         // The party's portraits, from the player's ROM, at a whole multiple
         // with no smoothing so the pixels stay sharp.
         int scale = Math.max(1, dp(56) / Portraits.HEIGHT);
-        for (int number : card.party) {
-            Bitmap face = Portraits.load(rom, number);
-            if (face == null) continue;
+        for (Bitmap face : cachedFaces) {
             ImageView view = new ImageView(this);
             view.setImageBitmap(Bitmap.createScaledBitmap(face, Portraits.WIDTH * scale,
                 Portraits.HEIGHT * scale, false));
@@ -920,10 +953,32 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
             final List<String> on = enabledMods();
             for (String name : names) {
                 View row = toggle(name, null, on.contains(name), checked -> {
-                    List<String> now = enabledMods();
-                    now.remove(name);
-                    if (checked) now.add(name);
-                    saveEnabledMods(now);
+                    Runnable apply = () -> {
+                        List<String> now = enabledMods();
+                        now.remove(name);
+                        if (checked) now.add(name);
+                        saveEnabledMods(now);
+                    };
+                    if (!suspendMarker().isFile()) {
+                        apply.run();
+                        return;
+                    }
+                    // A mod that changes the game's code changes the ROM image the
+                    // suspended game was made with, and the engine then refuses it.
+                    new AlertDialog.Builder(this)
+                        .setTitle(checked ? "Turn this mod on?" : "Turn this mod off?")
+                        .setMessage("If this mod changes the game's code, the suspended game "
+                            + "can't continue after this "
+                            + "switch: the game starts from your in-game save. A copy of the "
+                            + "suspended game is kept in Saves; switch back and restore it to "
+                            + "continue from there.")
+                        .setPositiveButton("Switch", (dialog, which) -> {
+                            SuspendBackups.keep(getFilesDir(), gameConfig.romFile);
+                            apply.run();
+                        })
+                        .setNegativeButton("Cancel", (dialog, which) -> showPage(Page.SETTINGS))
+                        .setOnCancelListener(dialog -> showPage(Page.SETTINGS))
+                        .show();
                 });
                 row.setOnLongClickListener(view -> {
                     new AlertDialog.Builder(this)
@@ -1083,7 +1138,25 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
      * game's 64 KB always come first. The old save is kept as .sav.bak, and a
      * suspended game no longer matches it, so the next start loads the import.
      */
+    /**
+     * Why the save file can't be replaced right now, or null: a game still
+     * closing writes its save as it ends, and a cloud sync may write it too,
+     * either of which would undo the import.
+     */
+    private String saveFileBusy() {
+        if (org.libsdl.app.SdlSession.nativeRunning())
+            return "The game is still closing. Try again in a moment.";
+        if (CloudSaves.syncing())
+            return "A cloud sync is running. Try again in a moment.";
+        return null;
+    }
+
     private void importSave(android.net.Uri uri) {
+        String busy = saveFileBusy();
+        if (busy != null) {
+            showSaveError(busy);
+            return;
+        }
         byte[] save = new byte[SAVE_BYTES];
         long total = 0;
         try (InputStream input = getContentResolver().openInputStream(uri)) {
@@ -1115,6 +1188,11 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         String stem = romFile.contains(".") ? romFile.substring(0, romFile.lastIndexOf('.')) : romFile;
         File target = new File(getFilesDir(), "roms/" + stem + ".sav");
         Runnable write = () -> {
+            String nowBusy = saveFileBusy();  // the confirmation may come much later
+            if (nowBusy != null) {
+                showSaveError(nowBusy);
+                return;
+            }
             try {
                 File dir = target.getParentFile();
                 if (dir != null && !dir.isDirectory() && !dir.mkdirs())

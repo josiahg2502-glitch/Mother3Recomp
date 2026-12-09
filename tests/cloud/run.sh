@@ -4,7 +4,8 @@
 # and removes the containers and their volumes afterwards.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$HERE/../../android/app/src/main/java/com/ylports/mother3recomp/cloud"
+APP="$HERE/../../android/app/src/main/java/com/ylports/mother3recomp"
+SRC="$APP/cloud"
 WORK="$(mktemp -d)"
 trap 'docker compose -f "$HERE/compose.yml" --project-directory "$WORK" down -v >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 
@@ -35,6 +36,6 @@ ZSTD=1.5.7-12
 curl -sfL "https://repo1.maven.org/maven2/org/json/json/20250517/json-20250517.jar" -o "$WORK/json.jar"
 curl -sfL "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/$ZSTD/zstd-jni-$ZSTD.jar" -o "$WORK/zstd.jar"
 mkdir "$WORK/out"
-javac -d "$WORK/out" -cp "$WORK/json.jar:$WORK/zstd.jar" "$SRC/CloudHttp.java" "$SRC/CloudProvider.java" \
+javac -d "$WORK/out" -cp "$WORK/json.jar:$WORK/zstd.jar" "$APP/AppFiles.java" "$SRC/CloudHttp.java" "$SRC/CloudProvider.java" \
   "$SRC/RommProvider.java" "$SRC/HoardProvider.java" "$SRC/SaveSync.java" "$HERE/CloudIT.java"
 java -cp "$WORK/out:$WORK/json.jar:$WORK/zstd.jar" com.ylports.mother3recomp.cloud.CloudIT "$WORK/rom.sha1"

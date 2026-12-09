@@ -14,7 +14,7 @@ services:
       timeout: 5s
       retries: 20
   romm:
-    image: rommapp/romm:5.4.0
+    image: rommapp/romm:5.5.2
     environment:
       DB_HOST: romm-db
       DB_NAME: romm
