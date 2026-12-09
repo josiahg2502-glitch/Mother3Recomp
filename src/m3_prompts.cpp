@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,7 @@ struct State {
     std::array<std::string, kCount> drawn;  // what each slot currently shows
     m3settings::Settings binds = m3settings::defaults();
     std::string dir, guid;
+    std::string files_stamp;  // modification times of the bind files last read
     SDL_GameControllerType pad_type = SDL_CONTROLLER_TYPE_UNKNOWN;
 };
 State g;
@@ -159,8 +161,28 @@ Style style_of(SDL_GameControllerType t) {
     }
 }
 
+// Modification times of the files the binds come from, as one string.
+std::string bind_files_stamp() {
+    std::string stamp;
+    for (const char* name : {"/config.ini", "/keybinds.ini", "/input.ini"}) {
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(g.dir + name, ec);
+        stamp += ec ? std::string("-") : std::to_string(static_cast<long long>(t.time_since_epoch().count()));
+        stamp += '|';
+    }
+    return stamp;
+}
+
+// Runs on the game thread every 2 s: the controller list is cheap to ask
+// SDL for, but the three files are read again only once one has changed.
 void refresh_binds() {
-    g.binds = m3settings::load(g.dir);
+    const std::string stamp = bind_files_stamp();
+    const bool files_changed = stamp != g.files_stamp;
+    if (files_changed) {
+        g.binds = m3settings::load(g.dir);
+        g.files_stamp = stamp;
+    }
+    const std::string previous_guid = g.guid;
     g.guid.clear();
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) {
@@ -171,7 +193,8 @@ void refresh_binds() {
             break;
         }
 #if defined(GBAGAME_RECOMP_UI)
-    if (!g.guid.empty()) rui_pad_binds_init(&kGbaPadSpec, (g.dir + "/input.ini").c_str());
+    if (!g.guid.empty() && (files_changed || g.guid != previous_guid))
+        rui_pad_binds_init(&kGbaPadSpec, (g.dir + "/input.ini").c_str());
 #endif
 }
 

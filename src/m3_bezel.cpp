@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "m3_assets.h"
+#include "m3_files.h"
 
 namespace m3bezel {
 namespace {
@@ -29,11 +30,15 @@ struct Canvas {
 
 }  // namespace
 
-void ensure(const std::uint8_t* rom_bytes, std::size_t size, const std::string& dir, int flavor) {
+void ensure(const std::uint8_t* rom_bytes, std::size_t size, const std::string& dir, int flavor,
+            const char* rom_sha1) {
     namespace fs = std::filesystem;
     const fs::path folder = fs::path(dir) / "bezel_cache";
     const fs::path raw = folder / "m3_bezel_1080p.raw", key_file = folder / "m3_bezel.key";
-    const std::string key = "v" + std::to_string(kVersion) + " flavor " + std::to_string(flavor);
+    // The bezel is drawn from the ROM's graphics, so another ROM (a different
+    // translation) needs a new one.
+    const std::string key = "v" + std::to_string(kVersion) + " flavor " + std::to_string(flavor) +
+                            " rom " + (rom_sha1 ? rom_sha1 : "?");
     {
         std::ifstream k(key_file);
         std::string have;
@@ -66,7 +71,6 @@ void ensure(const std::uint8_t* rom_bytes, std::size_t size, const std::string& 
 
     std::error_code ec;
     fs::create_directories(folder, ec);
-    std::ofstream out(raw, std::ios::binary | std::ios::trunc);
     std::vector<std::uint8_t> rgba(std::size_t(kW) * kH * 4);
     for (int y = 0; y < kH; ++y)
         for (int x = 0; x < kW; ++x) {
@@ -75,8 +79,9 @@ void ensure(const std::uint8_t* rom_bytes, std::size_t size, const std::string& 
             const bool hole = x >= kGameX && x < kGameX + kGameW && y >= kGameY && y < kGameY + kGameH;
             o[0] = c >> 16 & 255; o[1] = c >> 8 & 255; o[2] = c & 255; o[3] = hole ? 0 : 255;
         }
-    out.write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
-    if (out) std::ofstream(key_file, std::ios::trunc) << key << "\n";
+    // The key last: it vouches for a complete image.
+    if (m3files::write_atomically(raw, rgba.data(), rgba.size()))
+        m3files::write_atomically(key_file, key + "\n");
 }
 
 }  // namespace m3bezel

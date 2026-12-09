@@ -1,4 +1,5 @@
 #include "m3_settings.h"
+#include "m3_files.h"
 
 #include <algorithm>
 #include <cctype>
@@ -86,8 +87,9 @@ void write_section(const std::string& path, const std::string& section,
         while (at > sec_start + 1 && trim(lines[at - 1]).empty()) --at;  // before trailing blanks
         lines.insert(lines.begin() + at, missing.begin(), missing.end());
     }
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    for (const auto& l : lines) f << l << "\n";
+    std::string text;
+    for (const auto& l : lines) text += l + "\n";
+    m3files::write_atomically(path, text);
 }
 
 int to_int(const std::map<std::string, std::string>& m, const char* key, int fallback, int lo, int hi) {

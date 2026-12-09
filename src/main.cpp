@@ -33,6 +33,7 @@
 #include "mobile_platform.h"
 #elif defined(__linux__)
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 #if defined(GBAGAME_RECOMP_UI)
@@ -100,16 +101,19 @@ std::vector<std::uint8_t> read_file(const std::string& path) {
 // Change game files) it asks for the BIOS and ROM itself and applies a language
 // patch to a Japanese ROM. --no-launcher skips it; --classic-launcher still opens
 // the old setup launcher on request. Returns false when the player quits.
-bool m3_launcher_preboot(std::vector<std::string>& args) {
+// *settings gets the launcher settings as they stand when the game starts.
+bool m3_launcher_preboot(std::vector<std::string>& args, m3settings::Settings* settings_out) {
+    // Config files live next to the executable, where the runtime reads them.
+    std::string dir = args[0];
+    const auto slash = dir.find_last_of("/\\");
+    dir = slash == std::string::npos ? "." : dir.substr(0, slash);
+    m3settings::Settings& settings = *settings_out;
+    settings = m3settings::load(dir);
     for (auto it = args.begin(); it != args.end();) {
         if (*it == "--no-launcher") return true;
         if (*it == "--classic-launcher") { args.erase(it); return true; }
         if (*it == "--m3-launcher") it = args.erase(it); else ++it;
     }
-    // Config files live next to the executable, where the runtime reads them.
-    std::string dir = args[0];
-    const auto slash = dir.find_last_of("/\\");
-    dir = slash == std::string::npos ? "." : dir.substr(0, slash);
     m3setup::Files files;
     if (const std::string rom = arg_value(args, "--rom"); !rom.empty()) {  // typed paths win
         files.rom_path = rom;
@@ -124,7 +128,6 @@ bool m3_launcher_preboot(std::vector<std::string>& args) {
     } else if (!m3setup::load(dir, &files) && !m3setup::choose(dir, &files, false)) {
         return false;  // the player cancelled setup
     }
-    m3settings::Settings settings = m3settings::load(dir);
     for (;;) {
         m3assets::Rom rom(files.drawable ? files.rom : std::vector<std::uint8_t>{});
         if (!rom.ok()) {  // its sprite/font/map tables aren't laid out like English v1.3
@@ -154,11 +157,21 @@ int mother3_main(int argc, char** argv) {
     // Generated guest calls require the same stack budget as the Windows build.
     struct rlimit stack;
     constexpr rlim_t required_stack = 256u * 1024u * 1024u;
-    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < required_stack) {
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur != RLIM_INFINITY &&
+        stack.rlim_cur < required_stack) {
         stack.rlim_cur = required_stack;
         if (setrlimit(RLIMIT_STACK, &stack) != 0) {
             std::fprintf(stderr, "Could not reserve the game stack; raise the process stack limit.\n");
             return 1;
+        }
+        // The kernel lays out the address space at exec from the limit then in
+        // force, leaving the main stack about the old limit's room before the
+        // shared libraries: a raised limit alone can still run into them.
+        // Starting again under the new limit reserves the whole budget.
+        if (!std::getenv("MOTHER3_STACK_REEXEC")) {
+            setenv("MOTHER3_STACK_REEXEC", "1", 1);
+            execv("/proc/self/exe", argv);
+            std::fprintf(stderr, "mother3: could not restart with the larger stack; continuing\n");
         }
     }
 #endif
@@ -277,13 +290,11 @@ int mother3_main(int argc, char** argv) {
     mother3::ra_install(opts, MOTHER3_ROM_FILE);
 #endif
 #else
-    if (!m3_launcher_preboot(args)) return 0;
     {
-        std::string dir = args[0];
-        const auto slash = dir.find_last_of("/\\");
-        dir = slash == std::string::npos ? "." : dir.substr(0, slash);
+        m3settings::Settings settings;
+        if (!m3_launcher_preboot(args, &settings)) return 0;
         const char* force = std::getenv("M3_SMOOTH");
-        m3smooth::enable(force ? std::atoi(force) : m3settings::load(dir).smooth);
+        m3smooth::enable(force ? std::atoi(force) : settings.smooth);
     }
 #if defined(GBAGAME_RECOMP_UI)
     if (game_launcher_preboot(args, opts)) return 0;
