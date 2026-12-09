@@ -492,3 +492,36 @@ index 0000000..cb8ec44
 +static const RuiPadSpec kGbaPadSpec = {
 +    kGbaPadKeys, kGbaPadDefaults, 10, 4, 15, 0, NULL, NULL, 0
 +};
+diff --git a/src/common/ips_patch.c b/src/common/ips_patch.c
+index 3999377..b043f37 100644
+--- a/src/common/ips_patch.c
++++ b/src/common/ips_patch.c
+@@ -7,6 +7,11 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++// Largest output a BPS or UPS patch may declare. Patches come from players'
++// files, and a damaged one could otherwise ask for gigabytes before its CRC
++// is checked; no supported console has a ROM anywhere near this size.
++#define ROM_PATCH_MAX_OUTPUT ((uint64_t)256u << 20)
++
+ // Grow `*buf` (currently `*cap` bytes) so it holds at least `need` bytes,
+ // doubling capacity as needed (patches are small; ROMs are a few MB at most,
+ // so this never loops more than ~20 times). Returns false on OOM, in which
+@@ -165,6 +170,7 @@ bool bps_apply(const uint8_t* src, size_t src_len,
+         !bps_read_number(patch, command_end, &cursor, &target_size) ||
+         !bps_read_number(patch, command_end, &cursor, &metadata_size) ||
+         source_size != src_len || target_size > SIZE_MAX ||
++        target_size > ROM_PATCH_MAX_OUTPUT ||
+         metadata_size > command_end - cursor)
+         return false;
+     cursor += (size_t)metadata_size;
+@@ -261,7 +267,7 @@ bool ups_apply(const uint8_t* src, size_t src_len,
+     uint64_t in_size = 0, out_size = 0;
+     if (!bps_read_number(patch, body_end, &cursor, &in_size) ||
+         !bps_read_number(patch, body_end, &cursor, &out_size) ||
+-        in_size != src_len || out_size > SIZE_MAX ||
++        in_size != src_len || out_size > SIZE_MAX || out_size > ROM_PATCH_MAX_OUTPUT ||
+         recompui_crc32_compute(src, src_len) != expected_in_crc)
+         return false;
+     const size_t target_len = (size_t)out_size;
