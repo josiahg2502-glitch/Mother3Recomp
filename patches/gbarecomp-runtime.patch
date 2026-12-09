@@ -3062,3 +3062,68 @@ diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
                if (gba::GbaBus* b = gbarecomp::active_bus())
                    b->audio().shadow_driver_tick(pc, thumb != 0);
            }
+diff --git a/platform/android/java/org/gbarecomp/GbaSetupActivity.java b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
+index b05a748..e8405b7 100644
+--- a/platform/android/java/org/gbarecomp/GbaSetupActivity.java
++++ b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
+@@ -599,7 +599,7 @@ public class GbaSetupActivity extends Activity {
+             throw new IOException("Choose the clean Japanese ROM first.");
+         byte[] patched;
+         try {
+-            patched = GbaNative.applyRomPatch(readLimited(source, config.romSize),
++            patched = GbaNative.applyRomPatch(readExactly(source, config.romSize),
+                 readDocumentLimited(uri, 16L * 1024 * 1024));
+         } catch (UnsatisfiedLinkError error) {
+             throw new IOException("The native patch engine is unavailable in this build.", error);
+@@ -615,13 +615,14 @@ public class GbaSetupActivity extends Activity {
+             output.write(patched);
+             output.getFD().sync();
+         }
+-        if (destination.exists() && !destination.delete()) {
+-            temporary.delete();
+-            throw new IOException("Could not replace the previously installed ROM.");
+-        }
++        // rename() replaces the old ROM in one step; deleting it first left a
++        // moment (or, if the rename then failed, a state) with no ROM at all.
+         if (!temporary.renameTo(destination)) {
+-            copyFile(temporary, destination);
+-            temporary.delete();
++            try {
++                copyFile(temporary, destination);
++            } finally {
++                temporary.delete();
++            }
+         }
+         clearSuspendMarker();
+     }
+@@ -633,13 +634,24 @@ public class GbaSetupActivity extends Activity {
+         new File(getFilesDir(), "roms/" + name + ".suspend.pending").delete();
+     }
+ 
+-    private static byte[] readLimited(File file, long limit) throws IOException {
+-        if (file.length() > limit) throw new IOException("ROM file is too large.");
+-        try (FileInputStream input = new FileInputStream(file);
+-             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+-            copyLimited(input, output, limit);
+-            return output.toByteArray();
++    /**
++     * The whole file in one array of its exact size: a 32 MiB ROM read through
++     * a growing ByteArrayOutputStream peaked near three times that on the
++     * Java heap, with the patched copy still to come.
++     */
++    private static byte[] readExactly(File file, long size) throws IOException {
++        if (file.length() != size || size > Integer.MAX_VALUE)
++            throw new IOException("The ROM file does not have the expected size.");
++        byte[] data = new byte[(int) size];
++        try (FileInputStream input = new FileInputStream(file)) {
++            int off = 0;
++            while (off < data.length) {
++                int n = input.read(data, off, data.length - off);
++                if (n < 0) throw new IOException("The ROM file ended early.");
++                off += n;
++            }
+         }
++        return data;
+     }
+ 
+     private byte[] readDocumentLimited(Uri uri, long limit) throws IOException {
