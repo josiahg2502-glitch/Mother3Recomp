@@ -49,6 +49,18 @@ struct Field {
     bool on[3] = {};  // the layer's BG is enabled
 };
 Field g;  // written by tick(), read by the provider (both on the game thread)
+
+bool same_field_model(const Field& a, const Field& b) {
+    if (a.ok != b.ok || a.tiles != b.tiles || a.width != b.width || a.height != b.height || a.map != b.map)
+        return false;
+    for (int i = 0; i < 4; ++i)
+        if (a.bg_ok[i] != b.bg_ok[i]) return false;
+    for (int L = 0; L < 3; ++L)
+        if (a.layer[L] != b.layer[L] || a.detached[L] != b.detached[L] || a.lw[L] != b.lw[L] ||
+            a.lh[L] != b.lh[L] || a.loop_x[L] != b.loop_x[L] || a.loop_y[L] != b.loop_y[L] || a.on[L] != b.on[L])
+            return false;
+    return true;
+}
 bool g_state_loaded = false;  // state_loaded() asks tick() to validate now
 bool g_field_now = false, g_battle_now = false;  // what the frame being rendered shows (frame_start)
 int g_misses = 0;  // consecutive failed checks of the field still in use
@@ -159,7 +171,7 @@ bool void_cell(const Field& f, int cx, int cy) {
 // void_cell() for the live field, memoized for one rendered frame: in_room()
 // asks about the same few cells for every margin pixel of every layer. A 32x32
 // direct-mapped window covers the screen plus margins without collisions.
-std::uint32_t g_field_gen = 0;  // bumped by tick() whenever it replaces g
+std::uint32_t g_field_gen = 0;  // bumped by tick() whenever g changes
 std::uint32_t g_frame = 0;      // bumped by frame_start() as each widened frame renders
 bool void_cell_live(int cx, int cy) {
     struct Slot { int cx, cy; std::uint64_t frame; std::uint32_t gen; bool is_void; };
@@ -267,12 +279,15 @@ bool backdrop() { return g.detached[2] && (g.loop_x[2] || g.loop_y[2]) && g.bg_o
 // Rows above and below the native screen follow its first and last row.
 int black_width(int cx, int cy, int y) {
     if (backdrop()) return 0;
-    static int s_cx = -100000, s_cy = 0, s_map = -1;
-    static std::uint32_t s_layer = 0;
+    // Valid while the camera, the validated field (its generation covers the
+    // map, layers and width) and the margins it measures are unchanged.
+    static int s_cx = -100000, s_cy = 0, s_left = -1, s_right = -1;
+    static std::uint32_t s_gen = ~0u;
     static std::int8_t s_width[160];
     y = std::clamp(y, 0, 159);
-    if (cx != s_cx || cy != s_cy || g.map != s_map || g.layer[1] != s_layer) {
-        s_cx = cx, s_cy = cy, s_map = g.map, s_layer = g.layer[1];
+    if (cx != s_cx || cy != s_cy || g_field_gen != s_gen || g_margin_left != s_left ||
+        g_margin_right != s_right) {
+        s_cx = cx, s_cy = cy, s_gen = g_field_gen, s_left = g_margin_left, s_right = g_margin_right;
         std::fill(std::begin(s_width), std::end(s_width), static_cast<std::int8_t>(-1));
     }
     if (s_width[y] < 0)
@@ -962,8 +977,9 @@ void tick() {
                 f.lw[1], f.lh[1], f.detached[2] ? "detached " : "", f.lw[2], f.lh[2], io16(r, 0), io16(r, 0x0A), io16(r, 0x0C),
                 io16(r, 0x0E));
     s_sane = sane;
+    // Only a change invalidates the caches keyed on it (black_width spans frames).
+    if (!same_field_model(f, g)) ++g_field_gen;
     g = f;
-    ++g_field_gen;
 }
 
 }  // namespace m3widescreen
