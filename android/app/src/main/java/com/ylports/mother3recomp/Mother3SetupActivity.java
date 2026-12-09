@@ -50,8 +50,13 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         // Before PLAY: the engine resumes only markers that name the battery save.
         org.gbarecomp.GbaGameConfig config = org.gbarecomp.GbaGameConfig.load(this);
         SuspendMarker.upgrade(getFilesDir(), config.romFile);
+        // Any ROM the app accepts may be the one in the player's RomM library.
+        java.util.List<String> otherSha1s = new java.util.ArrayList<>();
+        for (int i = 1; i < config.romSha1.length; ++i) otherSha1s.add(config.romSha1[i].trim());
+        if (!config.romPatchSourceSha1.isEmpty()) otherSha1s.add(config.romPatchSourceSha1);
         cloudSaves = new com.ylports.mother3recomp.cloud.CloudSaves(this, config.romFile,
-            config.romSha1.length > 0 ? config.romSha1[0] : "", this::refreshCloudButton);
+            config.romSha1.length > 0 ? config.romSha1[0].trim() : "", otherSha1s, appVersion(),
+            this::refreshCloudButton);
         super.onCreate(savedInstanceState);
     }
 
@@ -266,6 +271,16 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
             }
         }
         return backup.getName();
+    }
+
+    /** This APK's versionName, which cloud servers see as the client's version. */
+    private String appVersion() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name != null ? name : "unknown";
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            return "unknown";  // the running package always exists
+        }
     }
 
     private void refreshCloudButton() {

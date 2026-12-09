@@ -12,12 +12,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.ylports.mother3recomp.AppFiles;
+
 import org.libsdl.app.SdlSession;
 
 import java.io.File;
 import java.io.IOException;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -28,7 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class CloudSaves {
     private static final String PREFS = "cloud_saves";
-    private static final String CLIENT_VERSION = "0.1.3";
     /** Set while a game started from PLAY has not been synced back yet. */
     private static final String PLAYED = "played_since_sync";
     /** How long syncAfterPlay waits for the engine thread: 20 x 500 ms. */
@@ -54,19 +57,49 @@ public final class CloudSaves {
     /** gbarecomp's "resume where you left off" marker for the suspend state. */
     private final File suspendMarker;
     private final File backupDir;
-    private final String romSha1;
+    private final File romPath;
+    /** Names the game in the sync state; the first accepted SHA-1, as in earlier versions. */
+    private final String stateSha1;
+    /** The other ROMs the app accepts, the Japanese one included, for the RomM lookup. */
+    private final List<String> otherSha1s;
+    private final String clientVersion;
     private final Runnable onChanged;
 
-    public CloudSaves(Activity activity, String romFile, String romSha1, Runnable onChanged) {
+    public CloudSaves(Activity activity, String romFile, String stateSha1, List<String> otherSha1s,
+                      String clientVersion, Runnable onChanged) {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        String stem = romFile.contains(".") ? romFile.substring(0, romFile.lastIndexOf('.')) : romFile;
+        String stem = AppFiles.stem(romFile);
         // gbarecomp writes the save next to the ROM, as <rom>.sav.
+        this.romPath = new File(activity.getFilesDir(), "roms/" + romFile);
         this.saveFile = new File(activity.getFilesDir(), "roms/" + stem + ".sav");
         this.suspendMarker = new File(activity.getFilesDir(), "roms/" + stem + ".suspend.pending");
         this.backupDir = new File(activity.getFilesDir(), "save-backups");
-        this.romSha1 = romSha1;
+        this.stateSha1 = stateSha1;
+        this.otherSha1s = otherSha1s;
+        this.clientVersion = clientVersion;
         this.onChanged = onChanged;
+        CloudHttp.setClientVersion(clientVersion);
+    }
+
+    /**
+     * SHA-1s to find the game by in RomM: the ROM file this device plays first
+     * (the library holds whichever image the player has), then the others the
+     * app accepts. Hashing 32 MB runs only on the sync thread, before the
+     * game's RomM id is cached.
+     */
+    private List<String> lookupSha1s() {
+        List<String> all = new ArrayList<>();
+        String installed = romPath.isFile() ? AppFiles.sha1(romPath) : null;
+        if (installed != null) all.add(installed);
+        all.add(stateSha1);
+        all.addAll(otherSha1s);
+        return all;
+    }
+
+    /** True while a sync may still write the save file. */
+    public static boolean syncing() {
+        return running != null;
     }
 
     public boolean configured() {
@@ -279,7 +312,7 @@ public final class CloudSaves {
                 }
                 status.setText("Contacting RomM…");
                 background(() -> RommProvider.startPairing(base, deviceIdentifier(), deviceName(),
-                        CLIENT_VERSION),
+                        clientVersion),
                     pairing -> {
                         dialog.dismiss();
                         prefs.edit().putString("last_romm_url", base).apply();
@@ -327,7 +360,7 @@ public final class CloudSaves {
                 if (approved != null) {
                     // Fails early, with a useful message, if the game is not in the library.
                     RommProvider check = new RommProvider(base, approved.token, approved.deviceId,
-                        romSha1, saveFile.getName(), null);
+                        stateSha1, this::lookupSha1s, saveFile.getName(), null);
                     String romId = check.romId();
                     configure("romm", base, approved.token, "device " + approved.deviceId,
                         approved.deviceId, romId);
@@ -459,8 +492,8 @@ public final class CloudSaves {
         if ("romm".equals(kind)) {
             String deviceId = prefs.getString("romm_device_id", null);
             if (deviceId == null) return null;
-            return new RommProvider(base, token, deviceId, romSha1, saveFile.getName(),
-                prefs.getString("romm_rom_id", null));
+            return new RommProvider(base, token, deviceId, stateSha1, this::lookupSha1s,
+                saveFile.getName(), prefs.getString("romm_rom_id", null));
         }
         return new HoardProvider(base, token, deviceName(), saveFile.getName(),
             prefs.getString("hoard_save_id", null));

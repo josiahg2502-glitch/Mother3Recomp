@@ -10,7 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * RomM (https://github.com/rommapp/romm) save sync.
@@ -18,7 +20,9 @@ import java.util.List;
  * The device pairs through RomM's device authorization flow: it shows a short
  * code, the player approves it in RomM's web UI, and the device receives a
  * client token bound to a RomM device record. Saves are attached to the ROM
- * in the player's RomM library, found by the ROM's SHA-1.
+ * in the player's RomM library, found by SHA-1: the player's library may hold
+ * any supported translation, the HQ audio image or the Japanese ROM the app
+ * patched, so every candidate is tried in turn.
  */
 public final class RommProvider implements CloudProvider {
     /** Folder name RomM files this client's uploads under. */
@@ -30,18 +34,29 @@ public final class RommProvider implements CloudProvider {
     private final String baseUrl;
     private final String token;
     private final String deviceId;
-    private final String romSha1;
+    /** Names the game in {@link #stateKey()}; kept stable across app updates. */
+    private final String stateSha1;
+    /** SHA-1s to look the game up by, most likely first; computed only when needed. */
+    private final Supplier<List<String>> lookupSha1s;
     private final String fileName;
     private String romId;
 
-    public RommProvider(String baseUrl, String token, String deviceId, String romSha1,
-                        String fileName, String cachedRomId) {
+    public RommProvider(String baseUrl, String token, String deviceId, String stateSha1,
+                        Supplier<List<String>> lookupSha1s, String fileName, String cachedRomId) {
         this.baseUrl = baseUrl;
         this.token = token;
         this.deviceId = deviceId;
-        this.romSha1 = romSha1;
+        this.stateSha1 = stateSha1;
+        this.lookupSha1s = lookupSha1s;
         this.fileName = fileName;
         this.romId = cachedRomId;
+    }
+
+    /** Looks the game up by one SHA-1, which also names its sync state. */
+    public RommProvider(String baseUrl, String token, String deviceId, String romSha1,
+                        String fileName, String cachedRomId) {
+        this(baseUrl, token, deviceId, romSha1, () -> Collections.singletonList(romSha1),
+            fileName, cachedRomId);
     }
 
     // ── Pairing ──────────────────────────────────────────────────────────────
@@ -101,6 +116,11 @@ public final class RommProvider implements CloudProvider {
             throw new IOException("This RomM server does not support device pairing; "
                 + "update RomM.");
         }
+        if (response.status == 429) {
+            // RomM 5.5+ limits how many pairing flows one IP address can start.
+            throw new IOException("RomM is refusing new pairing requests for now; "
+                + "wait a few minutes and try again.");
+        }
         JSONObject json = response.check("Pairing").json();
         try {
             return new Pairing(json.getString("device_code"), json.getString("user_code"),
@@ -145,21 +165,24 @@ public final class RommProvider implements CloudProvider {
 
     // ── Library ──────────────────────────────────────────────────────────────
 
-    /** RomM's id for this game, looked up by the ROM's SHA-1 (cached by the caller). */
+    /** RomM's id for this game, looked up by SHA-1 (cached by the caller). */
     public String romId() throws IOException {
         if (romId != null) return romId;
-        CloudHttp.Response response = CloudHttp.get(
-            baseUrl + "/api/roms/by-hash?sha1_hash=" + enc(romSha1), token);
-        if (response.status == 404) {
-            throw new IOException("MOTHER 3 is not in your RomM library (no ROM with SHA-1 "
-                + romSha1 + "). Add the same ROM file to RomM and scan the library.");
+        List<String> tried = new ArrayList<>();
+        for (String sha1 : lookupSha1s.get()) {
+            if (sha1 == null || sha1.isEmpty() || tried.contains(sha1)) continue;
+            tried.add(sha1);
+            CloudHttp.Response response = CloudHttp.get(
+                baseUrl + "/api/roms/by-hash?sha1_hash=" + enc(sha1), token);
+            if (response.status == 404) continue;
+            authCheck(response);
+            JSONObject rom = response.check("Looking up the game").json();
+            romId = String.valueOf(rom.optLong("id"));
+            return romId;
         }
-        if (response.status == 401 || response.status == 403) {
-            throw new IOException("RomM rejected the device token; pair the device again.");
-        }
-        JSONObject rom = response.check("Looking up the game").json();
-        romId = String.valueOf(rom.optLong("id"));
-        return romId;
+        throw new IOException("MOTHER 3 is not in your RomM library (no ROM with SHA-1 "
+            + String.join(" or ", tried) + "). Add the ROM file you play to RomM and "
+            + "scan the library.");
     }
 
     @Override public String hashAlgorithm() {
@@ -167,7 +190,7 @@ public final class RommProvider implements CloudProvider {
     }
 
     @Override public String stateKey() {
-        return "romm|" + baseUrl + "|" + romSha1;
+        return "romm|" + baseUrl + "|" + stateSha1;
     }
 
     @Override public RemoteSave latest() throws IOException {
@@ -196,28 +219,38 @@ public final class RommProvider implements CloudProvider {
     }
 
     @Override public byte[] download(RemoteSave save) throws IOException {
+        // optimistic=false: RomM records that this device holds the save only
+        // once it passed its checks and is on disk (see downloaded()).
         CloudHttp.Response response = CloudHttp.get(baseUrl + "/api/saves/" + enc(save.id)
-            + "/content?device_id=" + enc(deviceId), token);
+            + "/content?device_id=" + enc(deviceId) + "&optimistic=false", token);
         authCheck(response);
-        byte[] data = response.check("Downloading the cloud save").body;
-        // Tell RomM this device now holds that version (best effort).
+        return response.check("Downloading the cloud save").body;
+    }
+
+    @Override public void downloaded(RemoteSave save) {
         try {
             JSONObject body = new JSONObject().put("device_id", deviceId);
             CloudHttp.postJson(baseUrl + "/api/saves/" + enc(save.id) + "/downloaded", token, body);
         } catch (JSONException | IOException ignored) {
-            // Bookkeeping only.
+            // Bookkeeping only: the next upload may then ask the player to choose.
         }
-        return data;
     }
 
-    @Override public RemoteSave upload(byte[] data, RemoteSave base) throws IOException {
+    @Override public RemoteSave upload(byte[] data, RemoteSave base, boolean replace)
+            throws IOException {
         String md5 = SaveSync.hex(SaveSync.digest("MD5", data));
         List<CloudHttp.Part> parts = new ArrayList<>();
         parts.add(CloudHttp.Part.file("saveFile", fileName, data));
+        // Without overwrite, RomM refuses (409) a save that another device
+        // replaced since this one last synced it: the window between latest()
+        // and this upload. Only the player's explicit choice replaces it.
         CloudHttp.Response response = CloudHttp.multipart(baseUrl + "/api/saves?rom_id="
             + enc(romId()) + "&emulator=" + EMULATOR + "&device_id=" + enc(deviceId)
-            + "&overwrite=true&content_hash=" + md5, token, parts);
+            + "&overwrite=" + replace + "&content_hash=" + md5, token, parts);
         authCheck(response);
+        if (response.status == 409) {
+            throw new ConflictException("Another device uploaded a newer save.");
+        }
         JSONObject save = response.check("Uploading the save").json();
         String hash = save.isNull("content_hash") ? md5 : save.optString("content_hash", md5);
         return new RemoteSave(String.valueOf(save.optLong("id")), 0, hash.toLowerCase(),

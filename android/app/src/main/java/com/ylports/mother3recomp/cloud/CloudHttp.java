@@ -1,5 +1,7 @@
 package com.ylports.mother3recomp.cloud;
 
+import com.ylports.mother3recomp.AppFiles;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -17,10 +19,19 @@ import java.util.UUID;
 
 /** Minimal blocking HTTP client for the cloud save providers. Call off the UI thread. */
 final class CloudHttp {
-    static final String USER_AGENT = "Mother3Recomp/0.1.3 (Android)";
     private static final int TIMEOUT_MS = 20000;
+    /** A save is 64 KB and a Hoard archive of one is smaller still. */
+    private static final long MAX_RESPONSE_BYTES = 8L << 20;
+    /** Longest Retry-After honoured before giving up on a rate-limited request. */
+    private static final int MAX_RETRY_AFTER_S = 10;
+    private static volatile String userAgent = "Mother3Recomp (Android)";
 
     private CloudHttp() {}
+
+    /** Names this app and its version to the servers (set from the APK's versionName). */
+    static void setClientVersion(String version) {
+        userAgent = "Mother3Recomp/" + version + " (Android)";
+    }
 
     static final class Response {
         final int status;
@@ -97,15 +108,42 @@ final class CloudHttp {
             body.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * One request; a 429 (RomM and Hoard limit requests per address) is
+     * retried once after the server's Retry-After, when that is short.
+     */
     static Response send(String method, String url, String bearer, String contentType,
                          byte[] body) throws IOException {
+        Response response = sendOnce(method, url, bearer, contentType, body);
+        if (response.status != 429) return response;
+        int wait = 2;
+        String retryAfter = response.header("Retry-After");
+        if (retryAfter != null) {
+            try {
+                wait = Integer.parseInt(retryAfter.trim());
+            } catch (NumberFormatException httpDate) {
+                return response;  // an HTTP date: too far ahead to wait for here
+            }
+        }
+        if (wait < 0 || wait > MAX_RETRY_AFTER_S) return response;
+        try {
+            Thread.sleep(Math.max(1, wait) * 1000L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return response;
+        }
+        return sendOnce(method, url, bearer, contentType, body);
+    }
+
+    private static Response sendOnce(String method, String url, String bearer,
+                                     String contentType, byte[] body) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setConnectTimeout(TIMEOUT_MS);
             connection.setReadTimeout(TIMEOUT_MS);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod(method);
-            connection.setRequestProperty("User-Agent", USER_AGENT);
+            connection.setRequestProperty("User-Agent", userAgent);
             connection.setRequestProperty("Accept", "application/json, */*");
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
             if (body != null) {
@@ -191,12 +229,6 @@ final class CloudHttp {
     }
 
     static byte[] readAll(InputStream input) throws IOException {
-        try (InputStream in = input) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16 * 1024];
-            int read;
-            while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
-            return out.toByteArray();
-        }
+        return AppFiles.readAll(input, MAX_RESPONSE_BYTES);
     }
 }

@@ -199,7 +199,12 @@ public final class HoardProvider implements CloudProvider {
         }
     }
 
-    @Override public RemoteSave upload(byte[] data, RemoteSave base) throws IOException {
+    /**
+     * Hoard checks {@code base_version} itself, so even a replacing upload is
+     * refused when another device uploaded after this sync read the cloud save.
+     */
+    @Override public RemoteSave upload(byte[] data, RemoteSave base, boolean replace)
+            throws IOException {
         String id = saveId();
         List<CloudHttp.Part> parts = new ArrayList<>();
         parts.add(CloudHttp.Part.field("device_name", deviceName));

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
@@ -61,7 +62,7 @@ public final class CloudIT {
 
         // Another device continues from l2 and uploads l3.
         byte[] l3 = save(3, SaveSync.FLASH_SIZE);
-        other.upload(l3, other.latest());
+        other.upload(l3, other.latest(), true);
         r = sync.sync(SaveSync.Choice.AUTO);
         check(r.outcome == SaveSync.Outcome.DOWNLOADED, "other device played -> " + r.outcome);
         check(Arrays.equals(SaveSync.readFile(saveFile), l3), "local file now equals the cloud save");
@@ -73,7 +74,7 @@ public final class CloudIT {
         byte[] l4 = save(4, SaveSync.FLASH_SIZE);
         SaveSync.writeAtomically(saveFile, l4);
         byte[] l5 = save(5, SaveSync.FLASH_SIZE);
-        other.upload(l5, other.latest());
+        other.upload(l5, other.latest(), true);
         r = sync.sync(SaveSync.Choice.AUTO);
         check(r.outcome == SaveSync.Outcome.CONFLICT, "both changed -> " + r.outcome + " (" + r.message + ")");
         r = sync.sync(SaveSync.Choice.KEEP_CLOUD);
@@ -83,7 +84,7 @@ public final class CloudIT {
         // Conflict again, the player keeps this device.
         byte[] l6 = save(6, SaveSync.FLASH_SIZE);
         SaveSync.writeAtomically(saveFile, l6);
-        other.upload(save(7, SaveSync.FLASH_SIZE), other.latest());
+        other.upload(save(7, SaveSync.FLASH_SIZE), other.latest(), true);
         r = sync.sync(SaveSync.Choice.AUTO);
         check(r.outcome == SaveSync.Outcome.CONFLICT, "both changed again -> " + r.outcome);
         r = sync.sync(SaveSync.Choice.KEEP_DEVICE);
@@ -98,7 +99,7 @@ public final class CloudIT {
 
         // A save made by mGBA elsewhere (64 KiB + 16-byte RTC footer).
         byte[] mgba = Arrays.copyOf(save(8, SaveSync.FLASH_SIZE), SaveSync.FLASH_SIZE + 16);
-        other.upload(mgba, other.latest());
+        other.upload(mgba, other.latest(), true);
         r = sync.sync(SaveSync.Choice.AUTO);
         byte[] now = SaveSync.readFile(saveFile);
         check(r.outcome == SaveSync.Outcome.DOWNLOADED && now.length == SaveSync.FLASH_SIZE
@@ -172,6 +173,11 @@ public final class CloudIT {
             }
         }
         check(device != null, "game found in the library by SHA-1, rom id " + device.romId());
+        String zeros = "0000000000000000000000000000000000000000";
+        String found = new RommProvider(base, poll.token, poll.deviceId, zeros,
+            () -> List.of(zeros, "1111111111111111111111111111111111111111", sha1),
+            "mother3_en.sav", null).romId();
+        check(found.equals(device.romId()), "game found by a later SHA-1 candidate, rom id " + found);
 
         try {
             new RommProvider(base, poll.token, poll.deviceId, "0000000000000000000000000000000000000000",
@@ -195,6 +201,22 @@ public final class CloudIT {
         RommProvider.PairingPoll poll2 = RommProvider.pollPairing(base, p2.deviceCode);
         RommProvider other = new RommProvider(base, poll2.token, poll2.deviceId, sha1, "mother3_en.sav", null);
         scenarios("RomM", device, other);
+        // Without the player's choice, an upload over a save another device
+        // replaced since this one synced it is refused (no overwrite).
+        CloudProvider.RemoteSave seen = device.latest();
+        // RomM compares whole-second timestamps (TIMESTAMP on MariaDB): a save
+        // replaced within the same second as this device's sync goes unseen.
+        Thread.sleep(1100);
+        other.upload(save(51, SaveSync.FLASH_SIZE), other.latest(), true);
+        try {
+            device.upload(save(52, SaveSync.FLASH_SIZE), seen, false);
+            check(false, "upload over a newer RomM save refused with 409");
+        } catch (CloudProvider.ConflictException expected) {
+            check(true, "upload over a newer RomM save refused: " + expected.getMessage());
+        }
+        device.upload(save(53, SaveSync.FLASH_SIZE), device.latest(), true);
+        check(Arrays.equals(device.download(device.latest()), save(53, SaveSync.FLASH_SIZE)),
+            "the player's choice replaces it");
     }
 
     // ── Hoard ───────────────────────────────────────────────────────────────
@@ -223,11 +245,11 @@ public final class CloudIT {
 
         scenarios("Hoard", device, other);
         // Optimistic concurrency: an upload based on a stale version is refused.
-        other.upload(save(41, SaveSync.FLASH_SIZE), other.latest());
+        other.upload(save(41, SaveSync.FLASH_SIZE), other.latest(), true);
         CloudProvider.RemoteSave stale = device.latest();
-        other.upload(save(42, SaveSync.FLASH_SIZE), other.latest());
+        other.upload(save(42, SaveSync.FLASH_SIZE), other.latest(), true);
         try {
-            device.upload(save(43, SaveSync.FLASH_SIZE), stale);
+            device.upload(save(43, SaveSync.FLASH_SIZE), stale, true);
             check(false, "stale upload refused with 409 (base v" + stale.version + ")");
         } catch (CloudProvider.ConflictException expected) {
             check(true, "stale upload (base v" + stale.version + ") refused: " + expected.getMessage());
