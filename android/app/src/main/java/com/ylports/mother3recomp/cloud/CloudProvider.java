@@ -44,9 +44,16 @@ public interface CloudProvider {
     byte[] download(RemoteSave save) throws IOException;
 
     /**
+     * Called once a downloaded save passed its checks and is on disk, for
+     * servers that track which device holds which version. Best effort.
+     */
+    default void downloaded(RemoteSave save) {}
+
+    /**
      * Uploads a new cloud copy. {@code base} is the cloud save the device last
      * agreed with (null if none); providers that can detect a newer cloud copy
-     * throw {@link ConflictException}.
+     * throw {@link ConflictException}, unless {@code replace} is set because
+     * the player chose to replace the cloud save.
      */
-    RemoteSave upload(byte[] data, RemoteSave base) throws IOException;
+    RemoteSave upload(byte[] data, RemoteSave base, boolean replace) throws IOException;
 }

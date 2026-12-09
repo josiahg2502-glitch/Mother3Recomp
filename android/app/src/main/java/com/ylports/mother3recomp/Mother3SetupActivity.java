@@ -102,10 +102,24 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         gameConfig = GbaGameConfig.load(this);
         // Before PLAY: the engine resumes only markers that name the battery save.
         SuspendMarker.upgrade(getFilesDir(), gameConfig.romFile);
+        String version = appVersion();
+        // Any ROM the app accepts may be the one in the player's RomM library.
+        java.util.List<String> otherSha1s = new java.util.ArrayList<>();
+        for (int i = 1; i < gameConfig.romSha1.length; ++i) otherSha1s.add(gameConfig.romSha1[i].trim());
+        if (!gameConfig.romPatchSourceSha1.isEmpty()) otherSha1s.add(gameConfig.romPatchSourceSha1);
         cloudSaves = new CloudSaves(this, gameConfig.romFile,
-            gameConfig.romSha1.length > 0 ? gameConfig.romSha1[0] : "",
-            this::redraw);
+            gameConfig.romSha1.length > 0 ? gameConfig.romSha1[0].trim() : "",
+            otherSha1s, version, this::redraw);
         super.onCreate(savedInstanceState);
+    }
+
+    private String appVersion() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name != null ? name : "unknown";
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            return "unknown";  // the running package always exists
+        }
     }
 
     @Override
