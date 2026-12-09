@@ -144,8 +144,13 @@ if(ANDROID AND MOTHER3_RETROACHIEVEMENTS)
             C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
         target_sources(${MOTHER3_TARGET} PRIVATE src/retroachievements.cpp)
         target_link_libraries(${MOTHER3_TARGET} PRIVATE rcheevos)
+        # The version the client reports to RetroAchievements, as the APK's
+        # versionName and the release packages do.
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/version.txt" MOTHER3_VERSION LIMIT_COUNT 1)
+        string(STRIP "${MOTHER3_VERSION}" MOTHER3_VERSION)
         target_compile_definitions(${MOTHER3_TARGET} PRIVATE
             MOTHER3_RETROACHIEVEMENTS=1
+            MOTHER3_VERSION="${MOTHER3_VERSION}"
             MOTHER3_ROM_FILE="roms/mother3_en_v13.gba")
     else()
         message(WARNING "rcheevos not found at ${RCHEEVOS_ROOT}; "
