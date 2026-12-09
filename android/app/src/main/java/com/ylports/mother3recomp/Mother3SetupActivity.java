@@ -45,7 +45,18 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
     protected void onCreate(android.os.Bundle savedInstanceState) {
         // Before PLAY: the engine resumes only markers that name the battery save.
         SuspendMarker.upgrade(getFilesDir(), org.gbarecomp.GbaGameConfig.load(this).romFile);
+        RaBridge.setClientVersion(appVersion());
         super.onCreate(savedInstanceState);
+    }
+
+    /** This APK's versionName, which RetroAchievements sees as the client's version. */
+    private String appVersion() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name != null ? name : "unknown";
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            return "unknown";  // the running package always exists
+        }
     }
 
     @Override

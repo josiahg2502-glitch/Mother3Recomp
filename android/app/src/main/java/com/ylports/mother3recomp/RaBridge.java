@@ -28,15 +28,17 @@ import java.nio.charset.StandardCharsets;
  * retroachievements.ini; the password is sent once to obtain the token.
  */
 public final class RaBridge {
-    // Must match kClientName / kClientVersion in src/retroachievements.cpp.
+    // Must match kClientName in src/retroachievements.cpp; the native side
+    // takes its version from version.txt, as the APK's versionName does.
     static final String CLIENT_NAME = "Mother3Recomp";
-    static final String CLIENT_VERSION = "0.1.3";
     static final String CREDENTIALS_FILE = "retroachievements.ini";
 
     private static final String DOREQUEST_URL = "https://retroachievements.org/dorequest.php";
     private static final int TIMEOUT_MS = 15000;
     // rcheevos RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR.
     private static final int RETRYABLE_CLIENT_ERROR = -2;
+    /** This APK's versionName, set by the setup screen before any login. */
+    private static volatile String clientVersion = "unknown";
 
     private RaBridge() {}
 
@@ -88,8 +90,12 @@ public final class RaBridge {
             () -> Toast.makeText(activity, text, Toast.LENGTH_LONG).show());
     }
 
+    static void setClientVersion(String version) {
+        if (version != null && !version.isEmpty()) clientVersion = version;
+    }
+
     static String userAgent() {
-        return CLIENT_NAME + "/" + CLIENT_VERSION + " (Android " + Build.VERSION.RELEASE + ")";
+        return CLIENT_NAME + "/" + clientVersion + " (Android " + Build.VERSION.RELEASE + ")";
     }
 
     /** Exchanges a password for an API token. Blocking: call off the UI thread. */

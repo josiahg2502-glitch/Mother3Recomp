@@ -10,6 +10,15 @@ def pick = { String prop, String env, File fallback ->
 def engineRoot = pick("gbarecompRoot", "GBARECOMP_ROOT", new File(gameRoot, "gbarecomp"))
 def recompUiRoot = pick("recompUiRoot", "RECOMP_UI_ROOT", new File(gameRoot, "recomp-ui"))
 
+// One version for every build: version.txt, also read by CMake (the
+// RetroAchievements client) and the release packaging. versionCode keeps the
+// existing scheme (1.0.8 -> 108), so each part must stay a single digit.
+def appVersion = new File(gameRoot, "version.txt").text.trim()
+def versionParts = appVersion.tokenize(".").collect { it as int }
+if (versionParts.size() != 3 || versionParts.any { it < 0 || it > 9 })
+    throw new GradleException("version.txt must be X.Y.Z with single-digit parts, not ${appVersion}")
+def appVersionCode = versionParts[0] * 100 + versionParts[1] * 10 + versionParts[2]
+
 // The same English v1.3 corpus as the desktop builds (generated/ at the repo root).
 def variant = "mother3en"
 def romFile = "mother3_en_v13.gba"
@@ -25,8 +34,8 @@ def androidToml = providers.gradleProperty("gbaGameToml").orNull
 
 ext.gbaGame = [
     applicationId  : "com.ylports.mother3recomp.en.dev",
-    versionCode    : 108,
-    versionName    : "1.0.8",
+    versionCode    : appVersionCode,
+    versionName    : appVersion,
     title          : title,
     romLabel       : "MOTHER 3 ROM",
     romSha1        : romShas,
@@ -35,7 +44,7 @@ ext.gbaGame = [
     romFile        : romFile,
     biosRequired   : false,
     orientation    : "landscape",
-    payloadVersion : "1.0.8",
+    payloadVersion : appVersion,
     setupNote      : "Choose a clean Japanese ROM and an IPS, IPS32, BPS, or UPS fan patch. " +
                      "The Spanish translation is supported.",
     variant        : variant,
