@@ -17,6 +17,10 @@ static SdlApi api;
 static SDL_Texture *game_texture, *game_texture2x, *bezel_texture;  /* 2x: smooth-motion in-between frames */
 static SDL_Renderer *bezel_renderer;
 static int bezel_enabled = 1;
+/* After a failed load (no bezel_cache yet), when to look for the file again:
+   render_copy runs every frame, and the file only appears once the game
+   writes it at boot. */
+static Uint32 bezel_retry_at;
 
 static SDL_Texture *SDLCALL create_texture(SDL_Renderer *r, Uint32 f, int a, int w, int h) {
     SDL_Texture *t = api.SDL_CreateTexture(r, f, a, w, h);
@@ -51,6 +55,10 @@ static int SDLCALL poll_event(SDL_Event *e) {
     return result;
 }
 static int load_bezel(SDL_Renderer *r) {
+    const Uint32 now = api.SDL_GetTicks();
+    if (bezel_retry_at && (Sint32)(now - bezel_retry_at) < 0) return 0;
+    bezel_retry_at = now + 2000;
+    if (!bezel_retry_at) bezel_retry_at = 1;
     char path[MAX_PATH];
     if (!GetModuleFileNameA(NULL, path, sizeof(path))) return 0;
     char *slash = strrchr(path, '\\');
@@ -75,6 +83,7 @@ static int load_bezel(SDL_Renderer *r) {
         }
     }
     if (pixels) HeapFree(GetProcessHeap(), 0, pixels);
+    if (bezel_texture) bezel_retry_at = 0;
     return bezel_texture != NULL;
 }
 static int SDLCALL render_copy(SDL_Renderer *r, SDL_Texture *t,
@@ -92,11 +101,25 @@ static int SDLCALL render_copy(SDL_Renderer *r, SDL_Texture *t,
     api.SDL_RenderSetLogicalSize(r, 0, 0);
     api.SDL_RenderSetViewport(r, NULL);
     api.SDL_RenderSetClipRect(r, NULL);
+    /* The 16:9 bezel, as large as fits and centred: on a 16:10, 4:3 or
+       ultrawide window, stretching it to the whole window also stretched the
+       game inside. The rest of the window stays as the runtime cleared it. */
+    SDL_Rect frame;
+    if ((long long)w * 9 > (long long)h * 16) {
+        frame.h = h;
+        frame.w = (int)((long long)h * 16 / 9);
+    } else {
+        frame.w = w;
+        frame.h = (int)((long long)w * 9 / 16);
+    }
+    frame.x = (w - frame.w) / 2;
+    frame.y = (h - frame.h) / 2;
     /* 3:2 at 6x inside the 1920x1080 bezel; matches m3bezel::kGame*. */
-    SDL_Rect game = {w * 240 / 1920, h * 60 / 1080, w * 1440 / 1920, h * 960 / 1080};
+    SDL_Rect game = {frame.x + frame.w * 240 / 1920, frame.y + frame.h * 60 / 1080,
+                     frame.w * 1440 / 1920, frame.h * 960 / 1080};
     int result = api.SDL_RenderCopy(r, t, src, &game);
     /* Draw beneath the runtime menu, never over it at RenderPresent. */
-    api.SDL_RenderCopy(r, bezel_texture, NULL, NULL);
+    api.SDL_RenderCopy(r, bezel_texture, NULL, &frame);
     api.SDL_RenderSetLogicalSize(r, lw, lh);
     api.SDL_RenderSetViewport(r, &viewport);
     api.SDL_RenderSetClipRect(r, clipped ? &clip : NULL);

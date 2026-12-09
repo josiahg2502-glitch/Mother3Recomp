@@ -1,4 +1,5 @@
 #include "m3_mods.h"
+#include "m3_files.h"
 
 #include <algorithm>
 #include <cctype>
@@ -63,7 +64,11 @@ std::set<std::string> enabled_names(const std::string& dir) {
     return on;
 }
 
-bool code_differs(const std::uint8_t* a, const std::uint8_t* b) { return std::memcmp(a, b, kCodeEnd) != 0; }
+// Both images have `size` bytes; a ROM shorter than the code area (not
+// MOTHER 3) is compared only as far as it goes.
+bool code_differs(const std::uint8_t* a, const std::uint8_t* b, std::size_t size) {
+    return std::memcmp(a, b, std::min(size, kCodeEnd)) != 0;
+}
 
 }  // namespace
 
@@ -86,17 +91,17 @@ std::vector<Mod> list(const std::string& dir) {
 }
 
 void save_enabled(const std::string& dir, const std::vector<Mod>& mods) {
-    std::ofstream f(fs::path(folder(dir)) / "enabled.txt", std::ios::trunc);
-    f << "# Mods ticked in the launcher, applied in name order.\n";
+    std::string text = "# Mods ticked in the launcher, applied in name order.\n";
     for (const Mod& m : mods)
-        if (m.enabled) f << m.file << "\n";
+        if (m.enabled) text += m.file + "\n";
+    m3files::write_atomically(fs::path(folder(dir)) / "enabled.txt", text);
 }
 
 void classify(const std::string& dir, const std::vector<std::uint8_t>& rom, std::vector<Mod>& mods) {
     for (Mod& m : mods) {
         std::vector<std::uint8_t> copy = rom;
         m.valid = patch_into(copy, fs::path(folder(dir)) / m.file);
-        m.changes_code = m.valid && code_differs(copy.data(), rom.data());
+        m.changes_code = m.valid && code_differs(copy.data(), rom.data(), rom.size());
     }
 }
 
@@ -108,7 +113,7 @@ bool apply(std::uint8_t* rom, std::size_t size, const std::string& dir) {
     for (const Mod& m : mods)
         if (m.enabled && !patch_into(out, fs::path(folder(dir)) / m.file))
             std::fprintf(stderr, "[mother3:mods] %s does not apply to this ROM; skipped\n", m.file.c_str());
-    if (code_differs(out.data(), rom)) {
+    if (code_differs(out.data(), rom, size)) {
         std::memcpy(rom, out.data(), size);
         std::fprintf(stderr, "[mother3:mods] a mod changes game code; using the compatibility interpreter\n");
         return true;

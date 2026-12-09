@@ -1,4 +1,5 @@
 #include "m3_setup.h"
+#include "m3_files.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -246,10 +247,7 @@ bool import_save(const std::string& dir) {
         notice("The current save could not be backed up, so nothing was changed. Check that the game folder is writable.");
         return false;
     }
-    std::FILE* f = std::fopen(target.string().c_str(), "wb");
-    bool ok = f && std::fwrite(save.data(), 1, save.size(), f) == save.size();
-    if (f && std::fclose(f) != 0) ok = false;
-    if (!ok) {
+    if (!m3files::write_atomically(target, save.data(), save.size())) {
         notice("The save could not be written. Check that the game folder is writable.");
         return false;
     }

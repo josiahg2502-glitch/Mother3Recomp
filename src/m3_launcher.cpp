@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(GBAGAME_RECOMP_UI)
@@ -82,16 +84,27 @@ struct Canvas {
 struct Ui {
     const m3assets::Rom& rom;
     Canvas cv;
+    // Glyphs decoded once: every frame redraws all the text on screen.
+    struct Glyph { m3assets::Image img; int advance = 4; bool ready = false; };
+    mutable Glyph glyphs[128];
+    const Glyph& glyph(char c) const {
+        Glyph& g = glyphs[static_cast<unsigned char>(c) & 127];
+        if (!g.ready) {
+            g.img = rom.glyph(c, &g.advance);
+            g.ready = true;
+        }
+        return g;
+    }
     int width(const std::string& s) const {
-        int w = 0, adv;
-        for (char c : s) { rom.glyph(c, &adv); w += adv; }
+        int w = 0;
+        for (char c : s) w += glyph(c).advance;
         return w;
     }
     void text(const std::string& s, int x, int y, std::uint32_t color = kInk) {
-        int adv;
         for (char c : s) {
-            cv.draw(rom.glyph(c, &adv), x, y, color);
-            x += adv;
+            const Glyph& g = glyph(c);
+            cv.draw(g.img, x, y, color);
+            x += g.advance;
         }
     }
     void text_right(const std::string& s, int right, int y, std::uint32_t color = kInk) {
@@ -325,6 +338,14 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
         x += ui.width(kItems[i]) + 22;
     }
 
+    // Party sprite frames, decoded from the ROM once each (the walk cycles a few).
+    std::map<std::pair<int, int>, m3assets::Image> sprite_frames;
+    auto sprite_frame = [&](int sprite, int f) -> const m3assets::Image& {
+        auto it = sprite_frames.find({sprite, f});
+        if (it == sprite_frames.end()) it = sprite_frames.emplace(std::make_pair(sprite, f), rom.sprite_frame(sprite, f)).first;
+        return it->second;
+    };
+
     Walker walker;
     Stick stick;
     int row = 0, frame = 0;
@@ -505,7 +526,7 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
             const Step s = walker.member(k);
             const int f = kParty[k].stride ? s.dir + kParty[k].stride[walk_step % 4]
                                            : rom.walk_frame(kParty[k].sprite, s.dir, walk_step);
-            cv.draw(rom.sprite_frame(kParty[k].sprite, f), s.at.x - cam_x - 32, s.at.y - cam_y - 48);
+            cv.draw(sprite_frame(kParty[k].sprite, f), s.at.x - cam_x - 32, s.at.y - cam_y - 48);
         }
 
         cv.draw(command_bar, 0, 0);
