@@ -9,7 +9,7 @@ namespace m3prompts {
 
 // Remembers the loaded ROM image. Changes nothing yet, so the ROM still hashes
 // as the stock image and keeps the native code path.
-void attach(std::uint8_t* rom, std::size_t size, const char* source_sha1);
+void attach(std::uint8_t* rom, std::size_t size);
 
 // Call regularly from the game thread; it rate-limits itself. Rewrites the
 // script once, then redraws the button glyphs when the device or binds change.

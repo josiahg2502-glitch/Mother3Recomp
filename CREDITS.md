@@ -4,6 +4,13 @@ This project is made possible through the incredible work of developers, transla
 
 ---
 
+## HD Remaster port contributions
+
+* [xXGhostPantsXx, Mother3PC](https://github.com/xXGhostPantsXx/Mother3PC) contributed launcher, input, presence, camera and runtime work from the port and playtester branches.
+* [savemosca](https://github.com/savemosca/Mother3Recomp) contributed Android, save recovery, display and widescreen work.
+* [CharlieMacnamara](https://github.com/CharlieMacnamara/Mother3Recomp) contributed launcher, platform and file handling fixes.
+* Project Doorknob supplied the stereo mixer integration. See the included Doorknob notes for the audio team's description.
+
 ## 1. Original Game & Intellectual Property
 * **MOTHER 3** © 2006 Nintendo / SHIGESATO ITOI / Brownie Brown / HAL Laboratory, Inc.
 * **Creator & Director**: Shigesato Itoi
@@ -70,3 +77,8 @@ This project is made possible through the incredible work of developers, transla
 
 *This project is an unofficial, non-commercial educational and preservation effort. No copyrighted Nintendo ROMs, BIOS dumps, or commercial game audio files are bundled or distributed.*
 
+
+## Translations
+
+The seven fan translations built into the game are the work of their own teams, named in
+[assets/languages/CREDITS.md](assets/languages/CREDITS.md).

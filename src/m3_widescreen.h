@@ -9,5 +9,11 @@ namespace m3widescreen {
 
 void install();  // registers the PPU margin providers (harmless at 240px); tick() calls it
 void tick();     // game thread; re-validates the field a few times a second
+void state_loaded();  // after a state load (suspend resume, slot): validate now
+bool in_field();      // is the current scene eligible for camera zoom?
+int black_bars_mode();
+void set_black_bars_mode(int mode);
+// How far the picture reaches beyond the native screen: field actors are drawn as far.
+void set_cull_reach(int left, int right, int up, int down);
 
 }  // namespace m3widescreen

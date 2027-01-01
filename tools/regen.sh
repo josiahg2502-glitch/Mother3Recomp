@@ -11,7 +11,7 @@ if [ ! -x "$tool" ]; then
 fi
 want_en="306fb8874533b0fd0796208faa8bed2db4ae77fb"
 want_hq="4ffe71ce5c5e1e8d9be5fbd09968b60787169b21"
-got=$(sha1sum "$rom" | cut -d' ' -f1 | tr '[:upper:]' '[:lower:]')
+got=$(sha1sum "$rom" | cut -d' ' -f1 | tr '[:upper:]' '[:lower:]' | tr -d '\\')
 if [ "$got" != "$want_en" ] && [ "$got" != "$want_hq" ]; then
   echo "ROM SHA-1 mismatch: $got (want $want_en or $want_hq)"
   exit 1
@@ -34,3 +34,4 @@ sym_args=()
 [ -f "$root/symbols/imported_symbols.tsv" ] && sym_args+=(--symbols "$root/symbols/imported_symbols.tsv")
 [ -f "$root/symbols/imported_data_symbols.tsv" ] && sym_args+=(--data-symbols "$root/symbols/imported_data_symbols.tsv")
 "$tool" --rom "$rom" --config "$root/game.toml" "${overlay[@]}" "${sym_args[@]}" --out "$root/generated" --max-functions 65536
+python3 "$root/tools/make_native_spans.py" "$rom" "$root/generated"

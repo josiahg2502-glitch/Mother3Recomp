@@ -181,3 +181,31 @@ note = "actor box vs view rect overlap (widescreen culling)"
 addr = 0x08035820
 mode = "thumb"
 note = "actor box vs view rect overlap, looping maps (widescreen culling)"
+
+# Testing aid: M3_WARP=<map> takes this exit check (0 = exit taken) to warp
+# through the door transition; src/m3_devwarp.cpp. Disabled unless set.
+[[mod_function_hook]]
+addr = 0x0800F5EC
+mode = "thumb"
+note = "field exit check after a player step (dev warp)"
+
+# Combo timing: the game works out where the battle song is within its beat, then
+# asks here whether that is near enough for a hit. src/m3_combo.cpp moves the
+# position by the delay between the game's sound and the player's ears.
+[[mod_function_hook]]
+addr = 0x080748C8
+mode = "thumb"
+note = "battle song beat window (combo timing)"
+
+# HD battles: these two play a picture effect (PSI, attacks) by its number.
+# src/m3_effects.cpp notes the number, so that the ones drawn for the whole
+# screen can fill the wide stage. The game's own code always runs.
+[[mod_function_hook]]
+addr = 0x080730FC
+mode = "thumb"
+note = "PlayAnimation, one target (HD battle effects)"
+
+[[mod_function_hook]]
+addr = 0x08073150
+mode = "thumb"
+note = "PlayAnimationForEach (HD battle effects)"

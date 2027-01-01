@@ -1,4 +1,6 @@
 #include "m3_setup.h"
+#include "m3_files.h"
+#include "m3_languages.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -23,7 +25,6 @@ namespace {
 constexpr std::size_t kBiosSize = 16384, kRomSize = 32u << 20;
 constexpr std::size_t kSaveSize = 65536;  // 512 Kbit flash (game.toml [save])
 constexpr const char* kSavePath = "saves/mother3_en_v13.sav";
-constexpr const char* kEnglishSha1 = "306fb8874533b0fd0796208faa8bed2db4ae77fb";
 constexpr const char* kHqAudioSha1 = "4ffe71ce5c5e1e8d9be5fbd09968b60787169b21";
 constexpr const char* kJapanSha1 = "4f0f493e12c2a8c61b2d809af03f7abf87a85776";
 
@@ -58,15 +59,12 @@ std::string cfg_path(const std::string& dir, const char* name) {
 }
 
 void write_line(const std::string& path, const std::string& value) {
-    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
-        std::fprintf(f, "%s\n", value.c_str());
-        std::fclose(f);
-    }
+    m3files::write_atomically(path, value + "\n");
 }
 
 std::string sha1(const std::vector<std::uint8_t>& b) { return gba::sha1(b.data(), b.size()).hex(); }
 
-bool is_english(const std::string& sha) { return sha == kEnglishSha1 || sha == kHqAudioSha1; }
+bool is_known(const std::string& sha) { return m3languages::of(sha) != m3languages::kOwn || sha == kHqAudioSha1; }
 
 // The launcher draws from the ROM's sprite, map, window and font tables, so any
 // image that keeps English v1.3's layout works (Spanish and other translations
@@ -102,9 +100,11 @@ bool apply_patch(std::vector<std::uint8_t>& rom, const std::string& patch_path) 
     std::size_t out_len = 0;
     if (patch.empty() || !rom_patch_apply(rom.data(), rom.size(), patch.data(), patch.size(), &out, &out_len))
         return false;
-    rom.assign(out, out + out_len);
+    // A cached translation must meet the same size check as a direct ROM.
+    const bool valid = out && out_len == kRomSize;
+    if (valid) rom.assign(out, out + out_len);
     std::free(out);
-    return true;
+    return valid;
 }
 
 // The patched image goes where the classic launcher cached its patch output.
@@ -113,21 +113,18 @@ std::string save_patched(const std::string& dir, const std::string& source, cons
     const fs::path folder = fs::path(dir) / "mods" / "rom-patches";
     fs::create_directories(folder, ec);
     const std::string out = (folder / (fs::path(source).stem().string() + " (patched).gba")).string();
-    std::FILE* f = std::fopen(out.c_str(), "wb");
-    if (!f) return {};
-    const bool ok = std::fwrite(rom.data(), 1, rom.size(), f) == rom.size();
-    return std::fclose(f) == 0 && ok ? out : std::string{};
+    return m3files::write_atomically(out, rom.data(), rom.size()) ? out : std::string{};
 }
 
 #if defined(GBAGAME_RECOMP_UI)
 std::string pick(const char* title, std::initializer_list<const char*> patterns, const char* desc) {
     char out[4096] = {};
-    return launcher_pick_file(title, patterns.begin(), static_cast<int>(patterns.size()), desc, out, sizeof out)
+    return launcher_pick_file(m3languages::say(title), patterns.begin(), static_cast<int>(patterns.size()), m3languages::say(desc), out, sizeof out)
                ? std::string(out) : std::string{};
 }
 // tinyfiledialogs drops quote characters on some desktops, so messages avoid them.
-void notice(const char* message) { tinyfd_messageBox("MOTHER 3", message, "ok", "info", 1); }
-bool ask(const char* message) { return tinyfd_messageBox("MOTHER 3", message, "yesno", "question", 1) == 1; }
+void notice(const char* message) { tinyfd_messageBox("MOTHER 3", m3languages::say(message), "ok", "info", 1); }
+bool ask(const char* message) { return tinyfd_messageBox("MOTHER 3", m3languages::say(message), "yesno", "question", 1) == 1; }
 #endif
 
 }  // namespace
@@ -151,8 +148,46 @@ bool load(const std::string& dir, Files* out) {
     }
     // An unpatched Japanese ROM plays as is; the launcher draws it with its bundled font.
     f.drawable = drawable(f.rom);
+    f.source_path = f.rom_path;
+    f.own = f.language = m3languages::of(sha);
     *out = std::move(f);
     return true;
+}
+
+bool speak(const std::string& dir, Files* f, int language) {
+    if (language == m3languages::kOwn) language = f->own;
+    if (language == f->language) return true;
+    const auto take = [&](std::vector<std::uint8_t> rom, std::string path, int is) {
+        f->rom = std::move(rom), f->rom_path = std::move(path), f->language = is;
+        f->drawable = drawable(f->rom);
+    };
+    const auto own_file = [&] { if (f->language != f->own) take(read(f->source_path), f->source_path, f->own); };
+    if (language == f->own) { own_file(); return true; }
+    if (f->own == m3languages::kOwn) return false;
+    const auto& to = m3languages::kAll[language];
+    const fs::path folder = fs::path(dir) / "mods" / "rom-patches", path = folder / (std::string("mother3-") + to.code + ".gba");
+    std::vector<std::uint8_t> rom = read(path.string());
+    if (rom.size() != kRomSize || sha1(rom) != to.sha1) {
+        rom = m3languages::make(dir, read(f->source_path), f->own, language);
+        if (rom.size() != kRomSize || sha1(rom) != to.sha1) { own_file(); return false; }
+        std::error_code ec;
+        fs::create_directories(folder, ec);
+        if (!m3files::write_atomically(path.string(), rom.data(), rom.size())) { own_file(); return false; }
+        // One is enough: another is made again in a moment.
+        for (const auto& other : m3languages::kAll)
+            if (other.code != to.code) fs::remove(folder / (std::string("mother3-") + other.code + ".gba"), ec);
+    }
+    take(std::move(rom), path.string(), language);
+    return true;
+}
+
+std::string save_path(const std::string& dir, m3settings::Settings& settings, int own, int language) {
+    std::error_code ec;
+    const std::string old = (fs::path(dir) / kSavePath).string();
+    if (settings.old_save.empty())
+        settings.old_save = !fs::exists(old, ec) ? "none" : own == m3languages::kOwn ? "own" : m3languages::kAll[own].code;
+    if (language == m3languages::kOwn || settings.old_save == m3languages::kAll[language].code) return old;
+    return (fs::path(dir) / "saves" / (std::string("mother3_") + m3languages::kAll[language].code + ".sav")).string();
 }
 
 bool choose(const std::string& dir, Files* files, bool bios) {
@@ -174,31 +209,16 @@ bool choose(const std::string& dir, Files* files, bool bios) {
             notice("That file is not a MOTHER 3 ROM. MOTHER 3 ROMs are exactly 32 MB.");
             continue;
         }
-        std::string sha = sha1(rom), boot = p;
-        if (sha == kJapanSha1 &&
-            ask("This is the original Japanese ROM. Play it untranslated, in Japanese? "
-                "Choose No to apply a translation patch, such as the English v1.3 patch, instead.")) {
-            // Played as is.
-        } else if (sha == kJapanSha1) {
-            const std::string patch = pick("Choose the translation patch", {"*.ups", "*.ips", "*.bps", "*.UPS", "*.IPS", "*.BPS"},
-                                           "ROM patch (.ups, .ips, .bps)");
-            if (patch.empty()) continue;
-            if (!apply_patch(rom, patch)) {
-                notice("That patch does not fit this ROM. Use a patch made for the clean Japanese ROM.");
-                continue;
-            }
-            boot = save_patched(dir, p, rom);
-            if (boot.empty()) {
-                notice("The patched ROM could not be saved in the game folder. Check that the folder is writable.");
-                continue;
-            }
-            sha = sha1(rom);
-        } else if (!is_english(sha) && !drawable(rom) &&
+        const std::string sha = sha1(rom);
+        // Any known version will do: the other languages are made from it.
+        if (!is_known(sha) && !drawable(rom) &&
                    !ask("This ROM is not one of the known MOTHER 3 versions, so it may run slowly or not at all. "
                         "Use it anyway?")) {
             continue;
         }
-        next.rom_path = boot;
+        next.rom_path = next.source_path = p;
+        next.own = next.language = m3languages::of(sha);
+        next.fresh = true;
         next.drawable = drawable(rom);
         next.rom = std::move(rom);
         break;
@@ -214,7 +234,7 @@ bool choose(const std::string& dir, Files* files, bool bios) {
 #endif
 }
 
-bool import_save(const std::string& dir) {
+bool import_save(const std::string& to) {
 #if defined(GBAGAME_RECOMP_UI)
     const std::string p = pick("Choose a MOTHER 3 save file", {"*.sav", "*.srm", "*.SAV", "*.SRM"},
                                "Save file (.sav, .srm)");
@@ -234,11 +254,15 @@ bool import_save(const std::string& dir) {
         return false;
     }
     std::error_code ec;
-    const fs::path target = fs::path(dir) / kSavePath;
+    const fs::path target = to;
     if (fs::equivalent(p, target, ec)) return false;
     const bool replacing = fs::exists(target, ec);
+    if (ec) {
+        notice("The current save could not be checked. Nothing was changed.");
+        return false;
+    }
     if (replacing && !ask("This replaces your current MOTHER 3 save. "
-                          "The current one is kept as mother3_en_v13.sav.bak in the saves folder. Continue?"))
+                          "The current one is kept as a .bak file in the saves folder. Continue?"))
         return false;
     fs::create_directories(target.parent_path(), ec);
     if (replacing) fs::copy_file(target, target.string() + ".bak", fs::copy_options::overwrite_existing, ec);
@@ -246,17 +270,14 @@ bool import_save(const std::string& dir) {
         notice("The current save could not be backed up, so nothing was changed. Check that the game folder is writable.");
         return false;
     }
-    std::FILE* f = std::fopen(target.string().c_str(), "wb");
-    bool ok = f && std::fwrite(save.data(), 1, save.size(), f) == save.size();
-    if (f && std::fclose(f) != 0) ok = false;
-    if (!ok) {
+    if (!m3files::write_atomically(target, save.data(), save.size())) {
         notice("The save could not be written. Check that the game folder is writable.");
         return false;
     }
     notice("Save imported. Choose Load on the game's title screen to continue it.");
     return true;
 #else
-    (void)dir;
+    (void)to;
     return false;
 #endif
 }

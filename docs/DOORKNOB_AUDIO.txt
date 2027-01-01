@@ -1,0 +1,83 @@
+Project Doorknob - audio upgrade for Mother3Recomp
+===================================================
+
+What this is
+------------
+A drop-in update for Mother3Recomp v1.0.8 (master at commit d502155).
+It adds a new in-game audio renderer ("Doorknob", the MP2K shadow mixer)
+and a three-way Audio choice in the launcher's Settings page:
+
+  Audio: Doorknob (default)  - cleaner, stereo music; see below
+         Original            - the game's own sound, unchanged
+         HQ patch (legacy)   - the existing built-in HQ audio patch
+
+No ROM, BIOS, save or generated game code is included. Only source files.
+
+
+How to install (drag and drop)
+------------------------------
+1. Start from a clean v1.0.8 checkout (git status shows no local changes
+   to the files listed below). If gbarecomp/ was already set up, delete the
+   gbarecomp/ folder (or run "git -C gbarecomp checkout -- . && git -C
+   gbarecomp clean -fd") so the new engine patch applies to a fresh copy.
+2. Copy everything inside the "Mother3Recomp" folder of this zip over the
+   top of your repository folder and allow it to replace files.
+3. Run your usual setup:   python tools/setup_deps.py
+   (it checks the new patch against the new checksum in
+   dependencies.lock.json and applies it to gbarecomp/).
+4. Build as usual.
+
+Files it replaces
+-----------------
+  dependencies.lock.json              only the gbarecomp "sha256" value changes
+  patches/gbarecomp-runtime.patch     your runtime patch + the audio changes, merged
+  src/main.cpp                        applies the Audio setting at startup
+  src/m3_launcher.cpp                 "HQ audio" row becomes "Audio" (3 choices)
+  src/m3_settings.cpp, m3_settings.h  setting stored as m3_audio=0/1/2 in config.ini
+  src/mother3_runtime_hooks.cpp       HQ patch applied only when "HQ patch" is chosen
+
+Settings compatibility: an old config.ini with only m3_hq_audio=1 still gets
+the HQ patch. Anything else defaults to Doorknob. Note the HQ patch is no
+longer on by default.
+
+
+What Doorknob audio does (engine changes, all in gbarecomp-runtime.patch)
+--------------------------------------------------------------------------
+ - Shadow mixer: re-renders the game's MP2K music at high quality alongside
+   the normal mix, and keeps checking it against the game's own output.
+   If they ever disagree, it falls back to the game's own mix by itself.
+   The emulated game (RAM, RNG, timing) is never touched, so gameplay is
+   identical to Original.
+ - Stereo output, band-limited resampling (no linear-interpolation
+   aliasing), band-limited PSG square/noise channels, the driver's reverb.
+ - Sample cleanup: the 8-bit instrument samples are cleaned of their
+   quantisation grain once at startup (background threads), so long soft
+   notes play without the 8-bit "fuzz".
+ - Lower audio buffering in Doorknob mode (about 105 ms press-to-sound).
+
+The mode is applied through environment variables set at startup, and a
+value already in the environment wins:
+  GBARECOMP_AUDIO_SHADOW=1/0, GBARECOMP_AUDIO_TARGET_MS=60,
+  GBARECOMP_AUDIO_SAMPLES=512, GBARECOMP_AUDIO_PREROLL_MS=0.
+Other switches: GBARECOMP_AUDIO_SHADOW_CLEAN=0 turns the sample cleanup
+off; GBARECOMP_AUDIO_PSG=lowpass keeps the old 8 kHz PSG filter.
+The log prints "[mother3:audio] <mode>" and
+"[audio] MP2K shadow mixer ARMED" when Doorknob is on.
+
+How it was tested
+-----------------
+ - Engine unit tests (53/53) and a synthetic audio harness (stereo, aliasing,
+   PSG, reverb, cleanup, fallback safety).
+ - Gameplay checks: same frame hashes and inputs with Doorknob on and off.
+ - Blind listening tests against AGBPlay (the reference GBA music player):
+   in-game songs and a battle, the differences heard favoured Doorknob.
+ - This exact package: fresh clone of v1.0.8, files copied over,
+   tools/setup_deps.py, full build, each Audio mode started and checked.
+
+Licence
+-------
+The changes to your source files and to gbarecomp-runtime.patch are
+contributed under your project's existing licence (PolyForm Noncommercial
+1.0.0), the same terms as the code they modify.
+
+Questions: contact the person who sent you this (Project Doorknob lead).

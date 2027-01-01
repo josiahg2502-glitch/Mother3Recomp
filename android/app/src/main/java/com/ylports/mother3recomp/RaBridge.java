@@ -7,7 +7,6 @@ import android.widget.Toast;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -28,15 +27,19 @@ import java.nio.charset.StandardCharsets;
  * retroachievements.ini; the password is sent once to obtain the token.
  */
 public final class RaBridge {
-    // Must match kClientName / kClientVersion in src/retroachievements.cpp.
+    // Must match kClientName in src/retroachievements.cpp; the native side
+    // takes its version from version.txt, as the APK's versionName does.
     static final String CLIENT_NAME = "Mother3Recomp";
-    static final String CLIENT_VERSION = "0.1.3";
     static final String CREDENTIALS_FILE = "retroachievements.ini";
 
     private static final String DOREQUEST_URL = "https://retroachievements.org/dorequest.php";
     private static final int TIMEOUT_MS = 15000;
     // rcheevos RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR.
     private static final int RETRYABLE_CLIENT_ERROR = -2;
+    // RetroAchievements' patch data for one game is a few hundred KB.
+    private static final long MAX_RESPONSE_BYTES = 64L << 20;
+    /** This APK's versionName, set by the setup screen before any login. */
+    private static volatile String clientVersion = "unknown";
 
     private RaBridge() {}
 
@@ -70,7 +73,7 @@ public final class RaBridge {
             out.status = connection.getResponseCode();
             InputStream input = out.status >= 400
                 ? connection.getErrorStream() : connection.getInputStream();
-            out.body = input != null ? readAll(input) : new byte[0];
+            out.body = input != null ? AppFiles.readAll(input, MAX_RESPONSE_BYTES) : new byte[0];
         } catch (IOException error) {
             out.status = RETRYABLE_CLIENT_ERROR;
             out.body = new byte[0];
@@ -88,8 +91,12 @@ public final class RaBridge {
             () -> Toast.makeText(activity, text, Toast.LENGTH_LONG).show());
     }
 
+    static void setClientVersion(String version) {
+        if (version != null && !version.isEmpty()) clientVersion = version;
+    }
+
     static String userAgent() {
-        return CLIENT_NAME + "/" + CLIENT_VERSION + " (Android " + Build.VERSION.RELEASE + ")";
+        return CLIENT_NAME + "/" + clientVersion + " (Android " + Build.VERSION.RELEASE + ")";
     }
 
     /** Exchanges a password for an API token. Blocking: call off the UI thread. */
@@ -130,7 +137,7 @@ public final class RaBridge {
         File file = new File(dir, CREDENTIALS_FILE);
         if (!file.isFile()) return null;
         try (FileInputStream input = new FileInputStream(file)) {
-            for (String line : new String(readAll(input), StandardCharsets.UTF_8).split("\n")) {
+            for (String line : new String(AppFiles.readAll(input, MAX_RESPONSE_BYTES), StandardCharsets.UTF_8).split("\n")) {
                 if (line.startsWith("user=")) return line.substring(5).trim();
             }
         } catch (IOException ignored) {
@@ -141,15 +148,5 @@ public final class RaBridge {
 
     static void logout(File dir) {
         new File(dir, CREDENTIALS_FILE).delete();
-    }
-
-    private static byte[] readAll(InputStream input) throws IOException {
-        try (InputStream in = input) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16 * 1024];
-            int read;
-            while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
-            return out.toByteArray();
-        }
     }
 }

@@ -65,3 +65,10 @@ build-android-host/
 # Pinned by dependencies.lock.json, fetched by tools/setup_deps.py
 third_party/rcheevos/
 /third_party/rcheevos/
+discord_session.dat*
+discord_auth.ini
+update.ini
+recomp_master_misses_*.toml.frag
+
+# Translation patches are the work of others; they are packed into a release, not kept here.
+assets/languages/*.ups

@@ -45,6 +45,12 @@ else:
     launcher.write_text('#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\nexec ./Mother3Recomp "$@"\n')
     launcher.chmod(0o755)
 shutil.copytree(a.binary.parent / "assets/fonts", stage / "assets/fonts")
+for font in (ROOT / "assets/fonts").glob("*.ttf"):
+    shutil.copy2(font, stage / "assets/fonts")
+# The translations are not in the repository; see assets/languages/CREDITS.md.
+shutil.copytree(ROOT / "assets/languages", stage / "assets/languages")
+if len(list((stage / "assets/languages").glob("*.ups"))) != 7:
+    print("warning: some translations are missing from assets/languages")
 images = stage / "assets/img"
 images.mkdir(parents=True)
 for image in (ROOT / "assets/img").iterdir():
@@ -69,6 +75,7 @@ if cache.is_file():
     paths = dict(re.findall(r"^(GBARECOMP_ROOT|RECOMP_UI_ROOT):PATH=(.+)$", cache.read_text(), re.M))
 engine = Path(paths.get("GBARECOMP_ROOT", ROOT / "gbarecomp"))
 ui = Path(paths.get("RECOMP_UI_ROOT", ROOT / "recomp-ui"))
+shutil.copy2(ui / "assets/common/fonts/NOTICE.md", stage / "assets/fonts")
 for name, source in [("gbarecomp", engine / "LICENSE"), ("recomp-ui", ui / "LICENSE"), ("SDL2", engine / "platform/android/third_party/SDL/LICENSE.txt")]:
     shutil.copy2(source, licenses / (name + "-LICENSE.txt"))
 for file in stage.rglob("*"):

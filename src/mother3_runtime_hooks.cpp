@@ -136,6 +136,7 @@ int run_hq_mixer_native(uint32_t mixer_start) {
     const uint32_t pitch_fac = bus_read_u32(var_area + 0x18u);
     int32_t remain_chn = static_cast<int32_t>(bus_read_u8(var_area + 0x06u));
     uint32_t chn_ptr = var_area + 0x50u;
+    uint32_t mixed_channels = 0;
 
     constexpr uint8_t kFlagChnInit    = 0x80u;
     constexpr uint8_t kFlagChnRelease = 0x40u;
@@ -230,6 +231,7 @@ int run_hq_mixer_native(uint32_t mixer_start) {
             }
 
             if (active) {
+                ++mixed_channels;
                 bus_write_u8(chn_ptr + 0x09u, static_cast<uint8_t>(adsr_level));
                 const uint32_t master_vol = bus_read_u8(var_area + 0x07u) + 1u;
                 const uint32_t env_scaled = master_vol * adsr_level;
@@ -259,6 +261,20 @@ int run_hq_mixer_native(uint32_t mixer_start) {
                         bool chn_stopped = false;
                         while (buf_rem > 0 && !chn_stopped) {
                             int32_t blk_samples = (rem_samples <= buf_rem) ? rem_samples : buf_rem;
+                            if (blk_samples <= 0) {
+                                // A channel with no samples left (a damaged or
+                                // zero-length wave) would make the count below
+                                // wrap to ~2^30 and write far past mix_buf.
+                                // Restart its loop, or end it, as when it runs out.
+                                if (static_cast<int32_t>(loop_len) > 0) {
+                                    rem_samples = static_cast<int32_t>(loop_len);
+                                    abs_pos = loop_start_abs;
+                                    continue;
+                                }
+                                bus_write_u8(chn_ptr + 0x00u, 0u);
+                                chn_stopped = true;
+                                break;
+                            }
                             uint32_t quads = static_cast<uint32_t>(blk_samples - 1) >> 2u;
                             if (quads > 0u) {
                                 const uint32_t n_samp = quads << 2u;
@@ -530,7 +546,8 @@ int run_hq_mixer_native(uint32_t mixer_start) {
     else             g_cpu.cpsr &= ~CPSR_T_BIT;
     g_cpu.R[15] = ret_pc & ~1u;
 
-    runtime_tick(r8_in * 16u);
+    // Account for each channel's measured cost so scrolling stays in step with VBlank.
+    runtime_tick(r8_in * (24u + 19u * mixed_channels));
     if (!runtime_call_should_return(ret_pc)) {
         runtime_dispatch_with_exchange(ret_pc);
     }
@@ -627,6 +644,19 @@ int dispatch_flash_ram_variant(uint32_t pc, int thumb) {
 
 }  // namespace
 
+// The game's sound mixer entry (ROM source of the copy to IWRAM) points at
+// the HQ mixer: patched by mother3_apply_hq_audio_patch or before loading.
+bool mother3_rom_has_hq_mixer(const std::uint8_t* rom, std::size_t rom_size) {
+    constexpr std::size_t kMixerSourceOffset = 0x8F9EC;
+    constexpr std::uint32_t kHqMixerRom = 0x09B0C141;
+    if (!rom || rom_size < kMixerSourceOffset + 4) return false;
+    const std::uint32_t source = static_cast<std::uint32_t>(rom[kMixerSourceOffset]) |
+        (static_cast<std::uint32_t>(rom[kMixerSourceOffset + 1]) << 8) |
+        (static_cast<std::uint32_t>(rom[kMixerSourceOffset + 2]) << 16) |
+        (static_cast<std::uint32_t>(rom[kMixerSourceOffset + 3]) << 24);
+    return source == kHqMixerRom;
+}
+
 bool mother3_apply_hq_audio_patch(std::uint8_t* rom, std::size_t rom_size,
                                   const char* source_sha1) {
     constexpr std::size_t kRomLength = 0x02000000;
@@ -713,26 +743,30 @@ bool mother3_apply_hq_audio_patch(std::uint8_t* rom, std::size_t rom_size,
 // after the runtime has hashed it, so it keeps its native code path.
 bool mother3_rom_post_load(std::uint8_t* rom, std::size_t rom_size, const char* source_sha1) {
     std::string dir = ".";
+#if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
     if (char* base = SDL_GetBasePath()) {
         dir = base;
         SDL_free(base);
         if (!dir.empty() && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
     }
+#endif
     const bool code_mods = m3mods::apply(rom, rom_size, dir);
-    m3prompts::attach(rom, rom_size, source_sha1);
+    m3prompts::attach(rom, rom_size);
+    const auto settings = m3settings::load(dir);
 #if defined(_WIN32)
     // mother3_bezel.dll draws a bezel composed from this ROM; refresh it if the flavor changed.
-    m3bezel::ensure(rom, rom_size, dir, m3settings::load(dir).flavor);
+    m3bezel::ensure(rom, rom_size, dir, settings.flavor, source_sha1);
 #endif
-    // HQ audio is on by default. The patch also moves sound buffers in RAM
-    // and changes the game's RNG (see its README), so players who need the
-    // stock game (speedruns, RAM watchers) can turn it off.
+    // The legacy HQ audio patch is applied only when the Audio setting picks it
+    // (Doorknob D25). The patch also moves sound buffers in RAM and changes the
+    // game's RNG (see its README), so it is never the default.
     bool hq = false;
-    if (m3settings::load(dir).hq_audio)
+    if (settings.audio == m3settings::kAudioHqPatch)
         hq = mother3_apply_hq_audio_patch(rom, rom_size, source_sha1);
     else
-        std::fprintf(stderr, "[mother3:hq-audio] off in the launcher settings; stock mixer\n");
-    g_mutable_code = code_mods || hq;
+        std::fprintf(stderr, "[mother3:hq-audio] not selected in the launcher settings; game's own sound driver\n");
+    // Already-patched ROMs still copy mutable mixer code into IWRAM.
+    g_mutable_code = code_mods || hq || mother3_rom_has_hq_mixer(rom, rom_size);
     return code_mods || hq;
 }
 

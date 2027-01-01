@@ -34,10 +34,13 @@ namespace mother3 {
 namespace {
 
 constexpr const char* kCredentialsFile = "retroachievements.ini";
-// Must match RaBridge.CLIENT_NAME / CLIENT_VERSION (the setup screen's login
-// uses the same identity).
+// Must match RaBridge.CLIENT_NAME (the setup screen's login uses the same
+// identity); the version comes from version.txt (see CMakeLists.txt).
+#if !defined(MOTHER3_VERSION)
+#define MOTHER3_VERSION "unknown"
+#endif
 constexpr const char* kClientName = "Mother3Recomp";
-constexpr const char* kClientVersion = "0.1.3";
+constexpr const char* kClientVersion = MOTHER3_VERSION;
 constexpr std::uint32_t kNoticeMs = 4500;
 constexpr std::uint32_t kNoticeFadeMs = 600;
 

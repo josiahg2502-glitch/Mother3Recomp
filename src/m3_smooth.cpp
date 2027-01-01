@@ -151,6 +151,15 @@ void measure(const gba::GbaPpu* ppu, const Line* lines, std::uint32_t w, std::ui
                 bg_vx[y][bg] = -scroll_step(a.hofs[bg], b.hofs[bg]);
                 bg_vy[y][bg] = -scroll_step(a.vofs[bg], b.vofs[bg]);
             }
+        // A raster effect changes velocity repeatedly down the screen. Treating
+        // it as scrolling tears holes in the battle backgrounds.
+        for (int bg = 0; bg < 4; ++bg) {
+            int changes = 0;
+            for (int y = 1; y < 160; ++y)
+                changes += bg_vx[y][bg] != bg_vx[y - 1][bg] || bg_vy[y][bg] != bg_vy[y - 1][bg];
+            if (changes > 8)
+                for (int y = 0; y < 160; ++y) bg_vx[y][bg] = bg_vy[y][bg] = 0;
+        }
         const std::uint8_t* oam = ppu->latched_oam();
         Obj before[128];
         for (int i = 0; i < 128; ++i) before[i] = read_obj(g.oam.data(), i);
@@ -188,7 +197,8 @@ int interpolate(const gba::GbaPpu* ppu, const std::uint8_t* rgb, std::uint32_t w
         return 0;
     }
     measure(ppu, lines, w, h);
-    const int top = static_cast<int>(ppu->view_extra_top());
+    const int top = ppu->latched_native_top() >= 0 ? ppu->latched_native_top()
+                                                    : static_cast<int>(ppu->view_extra_top());
 
     // Each native pixel moves back by the part of its motion still to come,
     // on the 2x grid so half-pixel steps show.
@@ -255,6 +265,8 @@ int interpolate(const gba::GbaPpu* ppu, const std::uint8_t* rgb, std::uint32_t w
 }
 
 }  // namespace
+
+bool wanted() { return gba::g_present_interpolator && display_is_fast(); }
 
 void enable(int level) {
     const bool on = level > 0;

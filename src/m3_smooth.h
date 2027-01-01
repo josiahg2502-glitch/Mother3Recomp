@@ -8,5 +8,7 @@ namespace m3smooth {
 
 // 0 off, 1 on displays of 100 Hz or more, 2 always (for displays that misreport).
 void enable(int level);  // installs the engine hooks; call before run_game()
+// Whether the player wants smooth motion and the display is fast enough for it.
+bool wanted();
 
 }  // namespace m3smooth
