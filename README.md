@@ -7,11 +7,11 @@ Bring your own ROM and game files.
 
 | Platform | Version | Download |
 | --- | --- | --- |
-| **Windows x64, HD Remaster** | 2.0.0 | [Windows ZIP](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/download/v2.0.0/Mother3Recomp-v2.0.0-windows-x64.zip) |
+| **Windows x64, HD Remaster** | 2.0.1 | [Windows ZIP](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/download/v2.0.1/Mother3Recomp-v2.0.1-windows-x64.zip) |
 | Linux x86_64 / Steam Deck | 1.0.8 | [Linux archive](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/download/v1.0.8/Mother3Recomp-v1.0.8-linux-x86_64.tar.gz) |
 | Android (ARM64 and x86_64) | 1.0.8 | [Android APK](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/download/v1.0.8/Mother3Recomp-v1.0.8-android.apk) |
 
-**v2.0.0, for Windows:** the HD Remaster. Towns, fields, rooms, battles and menus in HD, eight languages built in, bonus features on the title menu, save anywhere, and the 2006 look one button away. [What's new](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/tag/v2.0.0)
+**v2.0.1, for Windows:** the HD Remaster. Towns, fields, rooms, battles and menus in HD, eight languages built in, bonus features on the title menu, save anywhere, and the 2006 look one button away. [What's new](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/tag/v2.0.1)
 
 **v1.0.8, for Linux and Android:** smooth motion at your screen's full refresh rate (144, 165, 240 Hz), save import from other emulators, a newer engine, a MOTHER 3-styled in-game menu, widescreen fixes, the launcher for the Japanese ROM and every translation, and RetroAchievements on Android. [What's new](https://github.com/josiahg2502-glitch/Mother3Recomp/releases/tag/v1.0.8)
 

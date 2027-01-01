@@ -923,7 +923,7 @@ int mother3_main(int argc, char** argv) {
     opts.alt_rom_sha1 = kHqAudioSha1;
     opts.runtime_menu_scancode = 68;  // F11; Escape remains the exit key.
     opts.launcher_region = "Japan + fan translations";
-    opts.launcher_boxart = "assets/img/boxart_mother3.tga";  // original art, no Nintendo assets
+    opts.launcher_boxart = "assets/img/boxart_mother3.tga";  // drawn by tools/make_logo_art.py
     opts.launcher_game_config = "game.toml";
     opts.launcher_save_path = "saves/mother3_en_v13.sav";
     opts.launcher_expose_widescreen = false;
