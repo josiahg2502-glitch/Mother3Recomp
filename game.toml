@@ -182,6 +182,74 @@ addr = 0x08035820
 mode = "thumb"
 note = "actor box vs view rect overlap, looping maps (widescreen culling)"
 
+# A wider view shows more rows than the eight bits of a sprite's y can tell
+# apart. These draw the field's actors, and the last one files each piece.
+# src/m3_widescreen.cpp keeps the full position in bits the hardware ignores.
+[[mod_function_hook]]
+addr = 0x08031970
+mode = "thumb"
+note = "field sprite position: piece list"
+
+[[mod_function_hook]]
+addr = 0x08031AB8
+mode = "thumb"
+note = "field sprite position: piece list"
+
+[[mod_function_hook]]
+addr = 0x08031C34
+mode = "thumb"
+note = "field sprite position: piece list, scaled"
+
+[[mod_function_hook]]
+addr = 0x08031DE0
+mode = "thumb"
+note = "field sprite position: piece list, scaled"
+
+[[mod_function_hook]]
+addr = 0x08031FCC
+mode = "thumb"
+note = "field sprite position: piece list, clipped"
+
+[[mod_function_hook]]
+addr = 0x08032128
+mode = "thumb"
+note = "field sprite position: piece list, clipped"
+
+[[mod_function_hook]]
+addr = 0x080322D8
+mode = "thumb"
+note = "field sprite position: piece list"
+
+[[mod_function_hook]]
+addr = 0x080324D0
+mode = "thumb"
+note = "field sprite position: single piece"
+
+[[mod_function_hook]]
+addr = 0x08032748
+mode = "thumb"
+note = "field sprite position: shadow and effect pieces"
+
+[[mod_function_hook]]
+addr = 0x08032888
+mode = "thumb"
+note = "field sprite position: shadow and effect pieces"
+
+[[mod_function_hook]]
+addr = 0x08032958
+mode = "thumb"
+note = "field sprite position: map object pieces"
+
+[[mod_function_hook]]
+addr = 0x08032DAC
+mode = "thumb"
+note = "field sprite position: piece filed for OAM"
+
+[[mod_function_hook]]
+addr = 0x08032E20
+mode = "thumb"
+note = "field sprite position: filed pieces turn into rotated ones"
+
 # Testing aid: M3_WARP=<map> takes this exit check (0 = exit taken) to warp
 # through the door transition; src/m3_devwarp.cpp. Disabled unless set.
 [[mod_function_hook]]

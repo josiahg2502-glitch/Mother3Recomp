@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "../m3_objpos.h"
 
 namespace gba_scene {
 
@@ -56,6 +57,7 @@ struct Sprite {
     int oamIndex   = 0;
     int x          = 0;  // Signed screen X of bounding box top-left
     int y          = 0;  // Signed screen Y of bounding box top-left
+    bool told      = false;  // x and y are the full position (m3_objpos.h)
     int width      = 8;  // Source sprite pixel width
     int height     = 8;  // Source sprite pixel height
     int boxWidth   = 8;  // Screen bounding box width (2x for affine double-size)
@@ -273,7 +275,8 @@ public:
         };
         std::size_t from = 0;
         for (std::size_t i = 1; i <= sprites.size(); ++i) {
-            if (i < sprites.size()) {
+            if (sprites[i - 1].told) { from = i; continue; }
+            if (i < sprites.size() && !sprites[i].told) {
                 const Sprite &a = sprites[i - 1], &b = sprites[i];
                 const int down = static_cast<std::int8_t>(b.y - a.y);
                 if (a.palette == b.palette && a.priority == b.priority && b.x <= a.x + a.boxWidth && a.x <= b.x + b.boxWidth &&
@@ -356,7 +359,7 @@ public:
 
                 const bool affine = (a0 & (1u << 8)) != 0u;
                 const bool bit9   = (a0 & (1u << 9)) != 0u;
-                if (!affine && bit9) {
+                if (!affine && bit9 && !objpos::away(a0, a1)) {
                     continue; // Disabled regular sprite.
                 }
 
@@ -374,8 +377,14 @@ public:
                 int x = static_cast<int>(a1 & 0x01FFu);
                 int y = static_cast<int>(a0 & 0x00FFu);
                 const bool rows = reach.up || reach.down;
+                // The field's actors come with their full position.
+                const bool told = rows && objpos::told(a0, a1);
+                if (told) {
+                    const objpos::View seen{reach.left, reach.right, reach.up, reach.down};
+                    x = objpos::x(a1, bw, seen), y = objpos::y(a0, a1, bh, seen);
+                }
                 // Nine bits of x: the side where more of it can be seen.
-                if (x >= 240 && x - 512 + bw + reach.left >= 240 + reach.right - x) x -= 512;
+                else if (x >= 240 && x - 512 + bw + reach.left >= 240 + reach.right - x) x -= 512;
                 if (!rows && y >= 160 && y + bh > 256) y -= 256;
 
                 // Cull fully off-screen sprites.
@@ -387,6 +396,7 @@ public:
                 s.oamIndex  = i;
                 s.x         = x;
                 s.y         = y;
+                s.told      = told;
                 s.width     = w;
                 s.height    = h;
                 s.boxWidth  = bw;

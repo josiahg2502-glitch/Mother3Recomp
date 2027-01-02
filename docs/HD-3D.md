@@ -115,8 +115,9 @@ whether letters and battle patterns get smooth outlines, `look::modeled()` wheth
   warm and cool shades, colored outer outlines. Eyes, mouths and inner ink stay as drawn. In battle, lettering and
   number boxes are left alone. `tests/hd2d/look.cpp` writes plain and shaded poses side by side.
 - The current map is at 0x0200C3AC. The copy at 0x020281E4 is overwritten by a battle.
-- `Snapshot::unwrapRows`: which side of the screen a sprite is on. `m3widescreen::set_cull_side`: how far out the game
-  draws actors. Parts behind a conversation's black bars are read from object memory.
+- `m3_objpos.h`: a wide view shows more rows than the eight bits of a sprite's y tell apart, so hooks on the game's actor
+  drawing keep the full position in unused OAM bits. `Snapshot::unwrapRows` guesses it for the other sprites.
+  `m3widescreen::set_cull_reach`: how far out the game draws actors. Parts behind a conversation's black bars are read from object memory.
 
 ## Checks (sources in `tests/hd2d`)
 - `dialogue_check <rom>`: conversations stay HD, menus and black fades stay native, on all 553 maps.

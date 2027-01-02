@@ -1,4 +1,5 @@
 #include "m3_widescreen.h"
+#include "m3_objpos.h"
 
 #include <SDL.h>
 
@@ -331,6 +332,12 @@ bool obj_box(std::uint16_t attr0, std::uint16_t attr1, int* sx, int* sy, int* w,
     const int doubled = (attr0 & 0x300) == 0x300 ? 2 : 1;  // affine double-size box
     *w = kW[shape][size] * doubled;
     *h = kH[shape][size] * doubled;
+    if (objpos::told(attr0, attr1)) {
+        const objpos::View seen{g_margin_left, g_margin_right, g_margin_top, g_margin_bottom};
+        *sx = objpos::x(attr1, *w, seen);
+        *sy = objpos::y(attr0, attr1, *h, seen);
+        return true;
+    }
     *sx = attr1 & 0x1FF;
     *sy = attr0 & 0xFF;
     if (*sx >= 256 && (*sx >= 240 + g_margin_right || *sx - 512 + *w > -g_margin_left)) *sx -= 512;
@@ -503,7 +510,10 @@ int place_obj_y(int, std::uint16_t attr0, std::uint16_t attr1, std::uint16_t att
         }
     }
     if (sy >= 0 && sy + h <= 160) return 0;  // within the native rows
-    if (sy + h <= -g_margin_top || sy >= 160 + g_margin_bottom) return 0;  // in neither margin
+    // A sprite with its full position never shows where only its low bits point.
+    const bool elsewhere = objpos::told(attr0, attr1) && (sy + h <= 0 || sy >= 160);
+    *out_sy = 100000;
+    if (sy + h <= -g_margin_top || sy >= 160 + g_margin_bottom) return elsewhere;  // in neither margin
     // Interface sprites (OBJ priority 0: names and digits over BG0 windows)
     // show above and below the screen only over a window continuing there;
     // the game parks the hidden box's name just off screen (Y 161-163).
@@ -511,8 +521,8 @@ int place_obj_y(int, std::uint16_t attr0, std::uint16_t attr1, std::uint16_t att
     // where a window covers them it does so by layer priority, as on the GBA.
     const bool interface = ((attr2 >> 10) & 3) == 0;
     const int window = interface ? window_state(sx, w, sy < 0) : 0;
-    if (interface && window != 1) return 0;
-    if (window == 0 && !obj_shows_in_margin(sx, sy, w, h)) return 0;
+    if (interface && window != 1) return elsewhere;
+    if (window == 0 && !obj_shows_in_margin(sx, sy, w, h)) return elsewhere;
     *out_sy = sy;
     return 1;
 }
@@ -533,19 +543,10 @@ constexpr std::uint32_t kOverlap = 0x080357D0;
 constexpr std::uint32_t kOverlapLooping = 0x08035820;
 constexpr const char* kCullHooks[] = {"m3.widescreen.cull", "m3.widescreen.cull-looping"};
 
-struct Reach { int left = 0, right = 0, up = 0, down = 0; };
-Reach g_cull_reach;
-
-// Takes from the longer side first what the two have too much together.
-void fit_reach(int& a, int& b, int room) {
-    const int over = a + b - std::max(room, 0);
-    if (over <= 0) return;
-    int& longer = a > b ? a : b;
-    int& shorter = a > b ? b : a;
-    const int first = std::min(over, longer - shorter);
-    longer -= first;
-    longer -= (over - first) / 2;
-    shorter -= over - first - (over - first) / 2;
+objpos::View g_cull_reach;
+objpos::View widest_view() {
+    return {std::max(g_margin_left, g_cull_reach.left), std::max(g_margin_right, g_cull_reach.right),
+            std::max(g_margin_top, g_cull_reach.up), std::max(g_margin_bottom, g_cull_reach.down)};
 }
 
 int layer_px(int index, bool height) {  // sub_0801A61C / sub_0801A638
@@ -559,13 +560,8 @@ int overlap_view(std::uint32_t addr, int, ArmCpuState* cpu) {
     if (bus_read_u16(rect + 4) != 240 || bus_read_u16(rect + 6) != 160) return 0;  // not the view
     auto s16 = [](std::uint32_t a) { return static_cast<int>(static_cast<std::int16_t>(bus_read_u16(a))); };
     // The HD view shows still more map, and at a map's edge most of it on one
-    // side. Nine bits of sprite x and eight of y leave only so much room: beyond
-    // it an actor would turn up at the opposite side (Snapshot::capture).
-    Reach reach = g_cull_reach;
-    fit_reach(reach.left, reach.right, 512 - 240 - bus_read_u16(size) - 8);
-    fit_reach(reach.up, reach.down, 256 - 160 - bus_read_u16(size + 2) - 8);
-    const int top = std::max(g_margin_top, reach.up), bottom = std::max(g_margin_bottom, reach.down);
-    const int left = std::max(g_margin_left, reach.left), right = std::max(g_margin_right, reach.right);
+    // side. Sprites that far out keep their full position (file_piece).
+    const auto [left, right, top, bottom] = widest_view();
     const int x = s16(rect) - left, w = 240 + left + right;
     const int y = s16(rect + 2) - top, h = 160 + top + bottom;
     const int px = s16(pos), py = s16(pos + 2);
@@ -588,9 +584,84 @@ int overlap_view(std::uint32_t addr, int, ArmCpuState* cpu) {
     return 1;
 }
 
+// The routines that draw the field's actors know where on the screen an actor
+// stands in 16 bits and cut that to the nine bits of x and eight of y OAM has.
+// Each is told apart by where it takes the position from. file_piece then finds
+// every piece's full position next to its actor's.
+enum class Takes { Pointer, R3Stack, R2R3, Stack };
+struct Drawer { const char* id; std::uint32_t addr; Takes takes; };
+constexpr Drawer kDrawers[] = {
+    {"m3.widescreen.draw-1", 0x08031970, Takes::Pointer}, {"m3.widescreen.draw-2", 0x08031AB8, Takes::Pointer},
+    {"m3.widescreen.draw-3", 0x08031C34, Takes::Pointer}, {"m3.widescreen.draw-4", 0x08031DE0, Takes::Pointer},
+    {"m3.widescreen.draw-5", 0x08031FCC, Takes::Pointer}, {"m3.widescreen.draw-6", 0x08032128, Takes::Pointer},
+    {"m3.widescreen.draw-7", 0x080322D8, Takes::Pointer}, {"m3.widescreen.draw-8", 0x080324D0, Takes::R3Stack},
+    {"m3.widescreen.draw-9", 0x08032748, Takes::R3Stack}, {"m3.widescreen.draw-10", 0x08032888, Takes::R2R3},
+    {"m3.widescreen.draw-11", 0x08032958, Takes::Stack},
+};
+constexpr const char* kFileHook = "m3.widescreen.file-piece";
+constexpr const char* kRotateHook = "m3.widescreen.pieces-rotate";
+constexpr std::uint32_t kFilePiece = 0x08032DAC, kRotatePieces = 0x08032E20;
+constexpr std::uint32_t kPieces = 0x030038F0, kPieceCount = 0x020281D8;
+struct Stand { bool known = false; int x = 0, y = 0; };
+Stand g_stand;  // of the actor being drawn
+
+int actor_drawn(std::uint32_t addr, int, ArmCpuState* cpu) {
+    g_stand.known = false;
+    if (!g_field_now) return 0;
+    auto s16 = [](std::uint32_t v) { return static_cast<int>(static_cast<std::int16_t>(v)); };
+    const std::uint32_t sp = cpu->R[13];
+    for (const Drawer& d : kDrawers) {
+        if (d.addr != addr) continue;
+        switch (d.takes) {
+        case Takes::Pointer: g_stand = {true, s16(bus_read_u16(cpu->R[1])), s16(bus_read_u16(cpu->R[1] + 2))}; break;
+        case Takes::R3Stack: g_stand = {true, s16(cpu->R[3]), s16(bus_read_u16(sp))}; break;
+        case Takes::R2R3: g_stand = {true, s16(cpu->R[2]), s16(cpu->R[3])}; break;
+        case Takes::Stack: g_stand = {true, s16(bus_read_u16(sp)), s16(bus_read_u16(sp + 4))}; break;
+        }
+    }
+    return 0;
+}
+
+int file_piece(std::uint32_t, int, ArmCpuState* cpu) {
+    const std::uint32_t from = cpu->R[14] & ~1u;  // menus file pieces here too
+    if (!g_field_now || !g_stand.known || from < 0x08031970 || from >= 0x08032A30) return 0;
+    const std::uint32_t n = bus_read_u16(kPieceCount);
+    if (n > 127) return 0;
+    const std::uint32_t at = kPieces + 8 * n;
+    const std::uint16_t attr0 = bus_read_u16(at), attr1 = bus_read_u16(at + 2);
+    const objpos::View view = widest_view();
+    const std::uint16_t told = objpos::tell(attr0, attr1, g_stand.x, g_stand.y, view);
+    bus_write_u16(at + 2, told);
+    // The widened picture of the PPU asks place_obj and place_obj_y instead.
+    const bool native = !(g_margin_left | g_margin_right | g_margin_top | g_margin_bottom);
+    if (native && objpos::ghost(attr0, told, view)) bus_write_u16(at, static_cast<std::uint16_t>(attr0 | objpos::kAway));
+    return 0;
+}
+
+// Turns the last pieces filed into rotated ones, which need those bits. Where
+// what is left cannot tell the place, they are left out.
+int pieces_rotate(std::uint32_t, int, ArmCpuState* cpu) {
+    const std::uint32_t count = bus_read_u16(kPieceCount), n = bus_read_u16(cpu->R[13]);
+    const objpos::View view = widest_view();
+    for (std::uint32_t i = count > n ? count - n : 0; i < count && i < 128; ++i) {
+        const std::uint32_t at = kPieces + 8 * i;
+        const std::uint16_t attr0 = bus_read_u16(at), attr1 = bus_read_u16(at + 2);
+        if (!objpos::told(attr0, attr1)) continue;
+        const auto size = objpos::size(attr0, attr1);
+        const int x = objpos::x(attr1, size.w, view), y = objpos::y(attr0, attr1, size.h, view);
+        const bool clear = x >= -136 && x < 376 && y >= -88 && y < 168;
+        bus_write_u16(at, static_cast<std::uint16_t>((objpos::away(attr0, attr1) ? attr0 & ~objpos::kAway : attr0) | (clear ? 0u : 0xC000u)));
+        bus_write_u16(at + 2, static_cast<std::uint16_t>(attr1 & ~0xE00u));
+    }
+    return 0;
+}
+
 GBA_MOD_CONSTRUCTOR(register_cull_hooks) {
     gba_mod_register_function_entry_plugin(kCullHooks[0], kOverlap, 1, &overlap_view);
     gba_mod_register_function_entry_plugin(kCullHooks[1], kOverlapLooping, 1, &overlap_view);
+    for (const Drawer& d : kDrawers) gba_mod_register_function_entry_plugin(d.id, d.addr, 1, &actor_drawn);
+    gba_mod_register_function_entry_plugin(kFileHook, kFilePiece, 1, &file_piece);
+    gba_mod_register_function_entry_plugin(kRotateHook, kRotatePieces, 1, &pieces_rotate);
 }
 
 // BG0 carries text boxes, menus and the cinematic letterbox bars. A bar is a
@@ -968,8 +1039,13 @@ void tick() {
     }
     if (gba::g_ws_tilemap_provider != &provide) install();
     // Hooks start disabled and a launch disables them again; at 240px they stay off.
-    for (const char* id : kCullHooks)
+    const auto enable = [](const char* id) {
         if (!gba_mod_function_hook_enabled(id)) gba_mod_set_function_hook_enabled(id, 1);
+    };
+    for (const char* id : kCullHooks) enable(id);
+    for (const Drawer& d : kDrawers) enable(d.id);
+    enable(kFileHook);
+    enable(kRotateHook);
     // Checked every third frame; for half a second after a map change (or a
     // state load) every frame, so a map entered through a fade has its
     // margins as it fades in.

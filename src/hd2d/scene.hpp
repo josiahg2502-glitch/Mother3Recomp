@@ -1,4 +1,5 @@
 #pragma once
+#include <climits>
 #include "staging.hpp"
 #include "rom.hpp"
 #include "stage.hpp"
@@ -68,18 +69,28 @@ struct Scene {
     Haze haze;
     int cloudRel=0,cloudDown=0;float cloudDx=0,cloudDy=0;     // where the drifting clouds stand, against the map
     std::vector<ShadowSpot> gbaShadows;
-    // How far beyond the LCD characters are read, so none is cut where the view is wider.
-    static constexpr int mx=256,my=112,mw=240+2*mx,mh=160+2*my;
-    Image overlay{mw,mh};
+    // The characters' own buffer: the LCD, mx columns left of it and my rows above, as large as the view needs.
+    int mx=0,my=0,mw=0,mh=0;
+    Image overlay;
     // What the picture shows beyond the game's screen, a little ahead of a moving camera.
     gba_scene::Reach reach{96,96,30,10};
-    std::vector<uint8_t> mask=Bytes(mw*mh);
-    std::vector<uint8_t> shadowMask=Bytes(mw*mh);
+    std::vector<uint8_t> mask;
+    std::vector<uint8_t> shadowMask;
     std::vector<int> queue;
     std::vector<Color> dofScratch;
     hd2d::BloomBuffers bloomBuf;
     hd2d::SkyLayer skyLayer;
     lighting::AutoCache autoLights;
+
+    // Whole characters fit where they stand half outside the view. In steps, so that it seldom changes.
+    void makeRoom(){
+        const auto wide=[](int n){return (n+48+31)/32*32;};
+        const int l=wide(reach.left),t=wide(reach.up),w=240+l+wide(reach.right),h=160+t+wide(reach.down);
+        if(l==mx&&t==my&&w==mw&&h==mh)return;
+        mx=l;my=t;mw=w;mh=h;
+        overlay=Image(w,h);
+        for(auto* m:{&mask,&shadowMask,&owner})m->assign(size_t(w)*h,0);
+    }
 
     // Why the last frame stayed native, for the M3_HD2D_TRACE log.
     const char* why="";int whyValue=0;
@@ -1155,7 +1166,7 @@ struct Scene {
         if(gbaShadows.size()<2)return false;
         std::array<int,128> group;
         const int groups=figures(snap,group);
-        struct Box {int x0=mw,y0=mh,x1=0,y1=0,n=0;bool stands=false;
+        struct Box {int x0=INT_MAX,y0=INT_MAX,x1=0,y1=0,n=0;bool stands=false;
             void add(int x,int y){x0=std::min(x0,x);x1=std::max(x1,x+1);y0=std::min(y0,y);y1=std::max(y1,y+1);n++;}};
         std::vector<Box> box(groups);
         for(int i:queue){
@@ -1239,7 +1250,7 @@ struct Scene {
     std::array<bool,128> oval{};               // which entries are the game's own shadows
     std::array<bool,128> ahead{};              // which entries are drawn over the map's front layer
     Leavers leavers;
-    std::vector<uint8_t> owner=Bytes(mw*mh);   // OAM entry per overlay pixel, 255 none
+    std::vector<uint8_t> owner;   // OAM entry per overlay pixel, 255 none
     // The PPU's own record of the frame says exactly which pixels are sprites.
     // Where each layer of a side-on scene stands, measured on the game's picture:
     // the game only keeps the last sixteenth of a scroll in its registers.
@@ -1365,6 +1376,7 @@ struct Scene {
         cloudFine={(told[early][2-n]&15)/16.f,(told[early][3-n]&15)/16.f};
     }
     bool separateTagged(const FieldFrame& host){
+        makeRoom();
         auto snap=gba_scene::Snapshot::capture({host.io.p,host.io.n},{host.pal.p,host.pal.n},
             {host.video.p,host.video.n},{host.objects.p,host.objects.n},reach);
         // A looping ground scrolls alone and a far view slides at its own pace, passing near the camera now
@@ -1406,8 +1418,8 @@ struct Scene {
         for(int i=0;i<128;i++)still[i]=still[i]||repeats[i];
         leavers.update(snap,still,stage,left,top,dialog,{cx-half,cy-tall,cx+half,cy+tall});
         if(sideOn(stage.id)||stage.illustrated)reach={96,96,30,10};
-        else reach={std::clamp(int(left-cx+half)+16,8,mx-8),std::clamp(int(cx+half-left-240)+16,8,mx-8),
-            std::clamp(int(top-cy+tall)+8,8,my-8),std::clamp(int(cy+tall-top-160)+8,8,my-8)};
+        else reach={std::clamp(int(left-cx+half)+16,8,496),std::clamp(int(cx+half-left-240)+16,8,496),
+            std::clamp(int(top-cy+tall)+8,8,256),std::clamp(int(cy+tall-top-160)+8,8,256)};
         readTab(host,snap);
         gbaShadows.clear();
         std::fill(overlay.pixel.begin(),overlay.pixel.end(),0u);
@@ -1761,6 +1773,7 @@ struct Scene {
         std::fill(overlay.pixel.begin(),overlay.pixel.end(),0u);
         std::fill(shadowMask.begin(),shadowMask.end(),0u);
         gbaShadows.clear();
+        makeRoom();
         auto snap=gba_scene::Snapshot::capture({host.io.p,host.io.n},{host.pal.p,host.pal.n},
             {host.video.p,host.video.n},{host.objects.p,host.objects.n},reach);
         // Preserve complete shapes for actors straddling an edge. Parts
