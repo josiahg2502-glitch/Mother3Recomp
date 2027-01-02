@@ -1,4 +1,5 @@
 #pragma once
+#include "look.hpp"
 #include "atmosphere.hpp"
 #include "hd2d.hpp"
 #include "lighting.hpp"
@@ -127,6 +128,7 @@ inline Color relief(const Image& src,Color c,int x,int y){
 
 // The color of one texel as shown: night haze, swell, glow, distance.
 inline Color finish(const Image& src,int id,int light,Color c,int x,int y){
+    if(look::own())return id==268||id==711?c:atmosphere::grade(c,light);      // the painting as it is
     if(id==233)c=relief(src,c,x,y);
     if(moonlit(id)){
         if(c==src.get(0,0)){

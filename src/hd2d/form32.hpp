@@ -70,6 +70,25 @@ inline std::vector<uint8_t> steps(const Image& art,int kind,const std::vector<ui
         }
     };
     fill(form,forms,[](int,int){return true;});
+    // A crown is one form, even where its outline cuts off a shoulder of it. That is no leaf of its own.
+    if(kind==1&&!open&&!forms.empty()){
+        std::vector<std::array<double,3>> mean(forms.size());
+        for(int i=0;i<size;i++)if(form[i]>=0)for(int c=0;c<3;c++)mean[form[i]][c]+=double(art.pixel[i]>>(16-8*c)&255)/forms[form[i]].area;
+        const auto tint=[&](size_t f){return sprite32::hsv(0xff000000u|Color(mean[f][0])<<16|Color(mean[f][1])<<8|Color(mean[f][2]));};
+        size_t crown=0;
+        for(size_t f=1;f<forms.size();f++)if(forms[f].area>forms[crown].area)crown=f;
+        const auto leaf=tint(crown);
+        std::vector<uint8_t> join(forms.size());
+        for(size_t f=0;f<forms.size();f++)if(f!=crown&&forms[f].area>=40){
+            const float d=std::abs(tint(f).h-leaf.h);join[f]=std::min(d,360-d)<24;
+        }
+        Part& all=forms[crown];
+        for(size_t f=0;f<forms.size();f++)if(join[f]){
+            all.x0=std::min(all.x0,forms[f].x0);all.x1=std::max(all.x1,forms[f].x1);all.y0=std::min(all.y0,forms[f].y0);all.y1=std::max(all.y1,forms[f].y1);
+            all.area+=forms[f].area;forms[f].area=0;
+        }
+        for(int i=0;i<size;i++)if(form[i]>=0&&join[form[i]])form[i]=int(crown);
+    }
     if(!land.empty()){
         std::vector<std::array<int,3>> rim(forms.size());
         for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(const int i=y*w+x,f=form[i];f>=0){

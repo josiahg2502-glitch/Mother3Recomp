@@ -1,6 +1,7 @@
 #pragma once
 // The small life on the ground. Flowers, tufts and loose stones are cut out of
 // the map's own art and stand up; plain grass gets low blades of the same kind.
+#include "look.hpp"
 #include "rom.hpp"
 #include <algorithm>
 #include <cmath>
@@ -169,6 +170,7 @@ inline Image leaves(const Image& a,Color under){
 template<class StageType,class Grade>
 Garden raise(StageType& stage,Grade grade){
     Garden g;
+    const bool drawn=look::own();                  // the tufts as the artist drew them, and no others
     Image& ground=stage.ground;
     const int W=ground.w,H=ground.h;
     const auto& owner=stage.owner;
@@ -199,7 +201,7 @@ Garden raise(StageType& stage,Grade grade){
             used[size_t(Y)*W+X]=1;ground.pixel[size_t(Y)*W+X]=s.under;
         }
         if(s.kind==Grass)++grown[s.under];
-        plant(float(x),y+s.art.h,s.picture,s.kind==Grass?.5f:1.f,s.kind,false);
+        plant(float(x),y+s.art.h,s.picture,s.kind==Grass&&!drawn?.5f:1.f,s.kind,false);
     };
     const Image art=ground;
     for(auto& m:marks(art,plain,hidden)){
@@ -209,7 +211,7 @@ Garden raise(StageType& stage,Grade grade){
         auto it=std::find_if(stamps.begin(),stamps.end(),[&](const Stamp& s){return s.under==m.under&&s.art.w==m.art.w&&s.art.pixel==m.art.pixel;});
         if(it==stamps.end()){
             Image whole=m.art;close(whole,m.under);
-            stamps.push_back({m.art,m.under,k->kind,keep(k->kind==Grass?leaves(whole,m.under):whole)});it=stamps.end()-1;
+            stamps.push_back({m.art,m.under,k->kind,keep(drawn?m.art:k->kind==Grass?leaves(whole,m.under):whole)});it=stamps.end()-1;
         }
         lift(*it,m.x,m.y);
     }
@@ -306,7 +308,7 @@ Garden raise(StageType& stage,Grade grade){
         lawns.push_back(std::move(l));
     }
     constexpr int C=7;
-    if(!lawns.empty())for(int r=0;r<H/C;r++)for(int c=0;c<W/C;c++){
+    if(!lawns.empty()&&!drawn)for(int r=0;r<H/C;r++)for(int c=0;c<W/C;c++){
         const unsigned n=seed(c,r);
         const int x=c*C+int(n%C),y=r*C+int(n/C%C);
         const int d=room[size_t(y)*W+x];

@@ -47,6 +47,7 @@ struct Settings {
     bool mouse_rings = true;     // directional tether and rings when dragging
     bool live_title = true;      // show live chapter & room location in window title
     int hd_detail = 1;           // HD field view: 1 = 540p, 2 = 1080p, 4 = 2160p
+    bool hd_auto = true;         // and 540p where the computer cannot keep up
     bool hdr = false;            // lights brighter than white on an HDR display
     bool life = true;            // butterflies, leaves, smoke and footprints in the HD field
     int camera_zoom = 0;         // 0 = 1.0x Normal, 1 = 1.25x Medium, 2 = 1.5x Wide
@@ -68,6 +69,7 @@ struct Settings {
 };
 
 Settings defaults();
+int usual_detail();  // of the HD view, by the processor
 // dir is the folder next to the executable (where the runtime reads them).
 Settings load(const std::string& dir);
 void save(const std::string& dir, const Settings& s);

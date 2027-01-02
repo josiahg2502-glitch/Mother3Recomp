@@ -19,6 +19,12 @@ float thingSun(){
 float cliffs(inout vec3 c,vec2 uv){
     vec4 m=texture(uCliff,(floor(uv)+.5)/uSizeOf); float kind=m.r*255.;
     if(kind<16.) return 1.;
+    if(uTrue>.5){                                 // the rock as it is drawn: only shade, in whole pixels of the art
+        float check=mod(floor(uv.x)+floor(uv.y),2.)*.5+.25, down=m.g*63.75, up=m.b*63.75;
+        if(kind<48.) return mix(.62,1.,min(1.,floor(clamp(up/clamp(down*.35,3.,10.),0.,1.)*4.+check)/4.));
+        if(kind<96.) return 1.;
+        return mix(.62,1.,min(1.,floor(clamp(up/clamp((down+up)*.4,3.,13.),0.,1.)*5.+check)/5.));
+    }
     vec2 g=floor(uv*2.)*.5+.25; float fine=g.y-floor(g.y)-.5;
     float check=mod(floor(uv.x*2.)+floor(uv.y*2.),2.)*.5+.25;
     if(kind<48.){                                 // ground at the foot

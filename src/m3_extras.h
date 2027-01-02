@@ -5,12 +5,15 @@
 // What the remaster adds to the game and a player can turn off: each is a line in the F11 menu and
 // a value in config.ini. A new one needs its name and its row here, nothing else.
 namespace m3extras {
-enum Extra { kBattleLight, kWater, kRumble, kPlaces, kEcho, kScenes, kTimes, kWeather, kWind, kCards, kTheater, kLog, kRecap, kTextSize, kTextSpeed, kCalm, kColorHelp, kOneHand, kRun, kSort, kCount };
+enum Extra { kLook, kFigures, kLetters, kStage, kBattleLight, kWater, kRumble, kPlaces, kEcho, kScenes, kTimes, kWeather, kWind, kCards, kTheater, kLog, kRecap, kTextSize, kTextSpeed, kCalm, kColorHelp, kOneHand, kRun, kSort, kCount };
 struct Item {
     const char *key, *ui, *section, *label, *help;  // the names in config.ini and in the menu
     int standard, most;                             // 0 to most; 1 is a switch
     const char* const* names;                       // of the values, null for a switch
 };
+inline constexpr const char* kLooks[] = {"Original", "Faithful", "Vivid"};
+inline constexpr const char* kSprites[] = {"As the art style", "Original sprites", "Shaded"};
+inline constexpr const char* kLines[] = {"As the art style", "Pixels", "Smooth lines"};
 inline constexpr const char* kStrengths[] = {"Off", "Soft", "Full"};
 inline constexpr const char* kRecaps[] = {"Off", "After 3 days", "Every time"};
 inline constexpr const char* kSizes[] = {"Normal", "Large", "Largest"};
@@ -20,6 +23,11 @@ inline constexpr const char* kHands[] = {"Off", "Left hand", "Right hand"};
 inline constexpr const char* kRuns[] = {"As in the original", "At a press", "While held"};
 inline constexpr const char* kCardLooks[] = {"Original", "Clean letters", "With pictures"};
 inline constexpr std::array<Item, kCount> kItems{{
+    {"m3_look", "m3.look", "Graphics", "Art style",
+     "Original: only wider. Faithful: the game's colors with soft light. Vivid: bold, as in version 2.0.", 1, 2, kLooks},
+    {"m3_figures", "m3.figures", "Graphics", "Characters", "People, animals and foes as the game drew them, or with light and shade of their own.", 0, 2, kSprites},
+    {"m3_letters", "m3.letters", "Graphics", "Lettering", "Dialogue, menus and battles in the game's own pixels or in smooth lines.", 0, 2, kLines},
+    {"m3_stage", "m3.stage", "Graphics", "Battle backgrounds", "The patterns behind a fight in the game's own pixels or in smooth lines.", 0, 2, kLines},
     {"m3_battle_light", "m3.battle_light", "Graphics", "Battle lights",
      "PSI, fire and lightning light up the stage and the foes.", 1, 1, nullptr},
     {"m3_water", "m3.water", "Graphics", "Water reflections",
@@ -57,6 +65,8 @@ inline std::array<std::atomic<int>, kCount>& values() {
     (void)ready;
     return v;
 }
+// The choices that decide most of the picture stand before the others of their section.
+inline constexpr int kFirst = 4;
 inline int get(Extra e) { return values()[e].load(std::memory_order_relaxed); }
 inline void set(int e, int value) { values()[e] = value < 0 ? 0 : value > kItems[e].most ? kItems[e].most : value; }
 }  // namespace m3extras

@@ -59,6 +59,7 @@ struct NamePanels {
         for(auto t:f.tags)if((t&255)==129||(t&255)==130)shows[(t&255)-129]++;
         const int layer=shows[0]>shows[1]?1:2;
         mine.assign(W*H,0);said=false;
+        if(!look::clean())return false;
         if(f.video.n<0x18000||f.tags.size()!=size_t(W*H))return false;
         const auto& pixel=f.screen.pixel;
         std::vector<uint8_t> art(W*H);
@@ -471,7 +472,7 @@ struct NamePanels {
     }
     // Somebody speaks while the screen is dark: the words alone, and the arrow that asks for a button.
     bool spoken(const FieldFrame& f,int k,Image& picture){
-        if(f.tags.size()!=size_t(W*H))return false;
+        if(f.tags.size()!=size_t(W*H)||!look::clean())return false;
         auto lines=board.speech(f,false);
         if(lines.empty())return false;
         Image rest=picture;

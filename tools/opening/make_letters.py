@@ -19,7 +19,7 @@ from outline import Font, flat, write
 
 ROOT = Path(__file__).resolve().parents[2]
 FONTS = ROOT / "recomp-ui/assets/common/fonts"
-MAIN, SMALL = 0xCE39F8, 0xD0B012
+MAIN, SMALL, TEXTS = 0xCE39F8, 0xD0B012, 0xD1EE78
 SEED, PRIME = 14695981039346656037, 1099511628211
 
 LATIN = dict(enumerate("¡¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑŒÒÓÔÕÖØÙÚÛÜÝŸàáâãäåæçèéêëìíîïñœòóôõöøùúûüýÿ", 0x60))
@@ -32,7 +32,7 @@ FRENCH = {0x1C: "«", 0x1E: "»", 0x64: "Â", 0x65: "—", 0x67: "-", 0x70: "Î"
           # Narrow ones, for long words; those of two or three letters are taken apart in sheet.hpp.
           0x60: "e", 0x7F: "W", 0x97: "m", 0x99: "r", 0x63: "\ue000", 0x8D: "\ue000", 0x68: "\ue001", 0x6E: "\ue002", 0x6F: "\ue003", 0x93: "\ue004",
           **{c: LATIN[c] for c in (0x80, 0x82, 0x84, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x8E, 0x8F, 0x90, 0x91, 0x94, 0x96, 0x98)}}
-RUSSIAN = {0x1D: "Я", 0x5B: "Э", 0x5D: "Ю", 0x5F: "э", 0x60: "ю", 0x61: "я",
+RUSSIAN = {0xAC: "—", 0x1D: "Я", 0x5B: "Э", 0x5D: "Ю", 0x5F: "э", 0x60: "ю", 0x61: "я",
            **dict(enumerate("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬабвгдеёжзийклмнопрстуфхцчшщъыь", 0x62))}
 RUSSIAN = {c: RUSSIAN[c] for c in RUSSIAN}
 
@@ -98,11 +98,13 @@ def collect(names):
 
 def japanese(rom):
     """The cartridge names every letter by its Shift-JIS code; the ones its lines use, and where they stand in that list."""
-    letters, last, n = {}, 0, 0
+    letters, narrow, last, n = {}, set(), 0, 0
     while (code := rom[MAIN + 22 * n] << 8 | rom[MAIN + 22 * n + 1]) > last:
         last = code
         if any(rom[MAIN + 22 * n + 2:MAIN + 22 * n + 22]):
             letters[n] = code, bytes([code >> 8, code & 255]).decode("cp932")
+        elif code == 0x81ED:
+            narrow.add(n)  # where a word may begin on the next line
         n += 1
     kana = lambda c: 0x3040 <= ord(c) < 0x3100
     used, run = set(), ""
@@ -111,15 +113,22 @@ def japanese(rom):
             if v in letters:
                 run += letters[v][1]
                 continue
+            if v in narrow:
+                continue
             if len(run) > 3 and 2 * sum(map(kana, run)) >= len(run) and len(set(run)) > 2:
                 used |= set(run)
             run = ""
+    # Who speaks stands on a tab, whatever the name is written with.
+    u16, u32 = lambda a: struct.unpack_from("<H", rom, a)[0], lambda a: struct.unpack_from("<I", rom, a)[0]
+    for i in (5, 7):
+        at = TEXTS + u32(TEXTS + 4 + 4 * i)
+        used |= {letters[v][1] for v in struct.unpack_from(f"<{u16(at) * u16(at + 2)}H", rom, at + 4) if v in letters}
     out = {}
     for code, c in letters.values():
         o = ord(c)
         if c == "\uff5c":
             continue  # the same stroke as an I
-        if code < 0x8397 and o not in range(0x2460, 0x2474) or (o >= 0x4E00 and c in used):
+        if code < 0x8397 and o not in range(0x2460, 0x2474) or c in "①②③αβγΩ" or (o >= 0x4E00 and c in used):
             out.setdefault(c, code)
     return {code: c for c, code in out.items()}
 

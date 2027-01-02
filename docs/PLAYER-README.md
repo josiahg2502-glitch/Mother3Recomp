@@ -11,7 +11,8 @@ ROM; then pick a language and choose **Play**. Saves are kept in `saves/`. To br
 
 The HD view works in all eight languages and needs a graphics card with OpenGL 3.3. While playing,
 press **F11** and choose **Graphics** to change the camera zoom or the HD field resolution.
-You can choose 540p, 1080p or 4K. At 4K, slower graphics cards may drop below 60 fps.
+You can choose 540p, 1080p, 4K or Auto. Auto starts at 1080p on most computers and goes down to 540p
+where that is too slow. At 4K, slower graphics cards may drop below 60 fps.
 **Escape exits the game.**
 
 On a screen with HDR turned on in Windows, **Graphics → HDR lights** makes lamps, lit windows and fires shine
@@ -79,7 +80,7 @@ MOTHER 3's own launcher opens: the party walks around outside Tazmily while you 
   autosave never changes what you saved at a frog. Switch it off in the same place.
 - **Speed (F11):** fast-forward, rewind and **Battle speed** (2x to 4x, music included; combos get harder to time).
   **Quick menus and saving** shortens doors, menus and saving and leaves the music alone. It starts off.
-- **Bonus Features (title menu, or Bonus in the launcher):** the music room, scene theater, battle memory, boss rush, combo
+- **Bonus Features (title menu, the star in the game's START menu, or Bonus in the launcher):** the music room, scene theater, battle memory, boss rush, combo
   practice, making-of, Where was I? and past dialogue on one page. Fights and records use the party and the foes of your
   furthest saved game, and never change it. What needs a saved game stays dark until there is one. All of them are also in
   the F11 menu under Extras while you play; photo mode is only there, since it needs a place to photograph.
@@ -117,6 +118,11 @@ MOTHER 3's own launcher opens: the party walks around outside Tazmily while you 
   is checked before it is installed; saves and settings stay, and the old version is kept in `update/previous`.
 - **Original graphics (F12 or a press on the right stick):** switches between the remastered picture and the game as it
   looked in 2006, at any time. Also under **Graphics** in the F11 menu.
+- **Art style (F11, Graphics, or the launcher's Settings):** **Original** shows the game's own pixels and colors, only wider.
+  **Faithful**, the standard, keeps those colors and the original sprites and adds soft light and shadows. **Vivid** is the
+  bold look of version 2.0.
+- **Characters (F11, Graphics):** the original sprites, or sprites with added light and shade, whichever art style you play in.
+- **Lettering and Battle backgrounds (F11, Graphics):** the game's own pixels or smooth lines, whichever art style you play in.
 - **Battle lights (F11, Graphics):** PSI, fire and lightning light up the foes and the stage, and glow on an HDR screen.
   Off leaves the attacks smooth but without their light.
 - **Water reflections (F11, Graphics):** rivers, pools and springs show who and what stands by them, and rings spread
@@ -174,8 +180,8 @@ Controllers move with the left stick (the D-pad works too). Rebind keys and butt
 
 ## Known issues
 
-- At 4K, the largest maps can miss a frame now and then, also on fast graphics cards.
-- A few trees that touch a cliff lie flat against it.
+- Above 60 Hz at 4K, the largest maps show fewer pictures a second than a 144 Hz display can.
+- In a few pools, fine lines of water show in the foam right below the wall.
 
 When reporting a problem, include the app version, device/OS, patch version, steps and any error text.
 

@@ -268,6 +268,7 @@ uniform sampler2D uDetail; uniform float uFoam;
 // Sand that a rainy night has turned green is no meadow: the paint of the day tells.
 float meadow=1.;
 vec3 natural(vec3 c,bool thing){
+    if(uTrue>.5) return c;                        // the look that keeps the pastel colors
     float most=max(c.r,max(c.g,c.b)), least=min(c.r,min(c.g,c.b)), sat=(most-least)/max(most,.01);
     float green=smoothstep(-.02,.06,c.g-c.b)*smoothstep(-.09,-.03,c.g-c.r)*smoothstep(.24,.34,sat)*smoothstep(.35,.7,most)*smoothstep(.20,.29,c.b);
     if(thing) green*=smoothstep(.27,.36,least);   // the turf at its foot, not its own leaves
@@ -307,6 +308,11 @@ vec4 detailAt(vec2 uv){
     return textureGrad(uDetail,(b+clamp((t-b)/px,-.5,.5))/n,dFdx(t)/n,dFdy(t)/n);
 }
 vec3 groundDetail(vec3 c,vec2 uv,bool water){
+    if(uTrue>.5&&!water){
+        // One even tone for each pixel of the art, and of its own color.
+        vec3 m=textureLod(uDetail,(floor(uv)+.5)/uSizeOf,1.).rgb*2.;
+        return clamp(c*mix(1.,dot(m,vec3(.3,.59,.11)),.55*uEase),0.,1.);
+    }
     vec4 d=detailAt(uv); c=natural(c,false);
     if(!water){
         // A breeze leans the blades by half a texel as it passes.
@@ -314,6 +320,7 @@ vec3 groundDetail(vec3 c,vec2 uv,bool water){
         return clamp(c*d.rgb*2.,0.,1.);
     }
     float away=texture(uDetail,uv/uSizeOf).a*64.; vec2 px=fwidth(uv*2.);
+    if(uTrue>.5) return clamp(c+waterStrokes(floor(uv)+.5,away)*.8*uEase,0.,1.);
     c*=mix(vec3(.92,.98,.98),vec3(.68,.66,.78),smoothstep(0.,22.,uFoam<.5?22.:away));
     vec3 s=vec3(0); for(int i=0;i<4;i++) s+=waterStrokes(uv*2.+(vec2(i&1,i>>1)-.5)*.5*px,away)*.25;
     return clamp(c+s*clamp(1.6-max(px.x,px.y),0.,1.),0.,1.);

@@ -159,7 +159,8 @@ float thingMark(vec2 uv){
 vec3 thingDetail(sampler2D art,vec2 uv,vec3 c,float w){
     float V=max(c.r,max(c.g,c.b)),solid=smoothstep(.20,.30,V),L=dot(c,vec3(.35,.5,.15)),d=0.;
     if(solid<=0.) return c;
-    for(int i=0;i<4;i++) d+=.25*thingMark((floor((uv+(vec2(i&1,i>>1)-.5)*w*.5)*2.)+.5)*.5);
+    if(uTrue>.5) d=.7*uEase*thingMark(floor(uv)+.5);
+    else for(int i=0;i<4;i++) d+=.25*thingMark((floor((uv+(vec2(i&1,i>>1)-.5)*w*.5)*2.)+.5)*.5);
     d*=.45*(1.-smoothstep(.4,1.,w));   // the paint leads, our marks only whisper
     float kind=floor(floor(texelFetch(uPatch,ivec2(clamp(uv,vec2(0),uFold.wx-1.)),0).b*255.+.5)/16.);
     bool tree=uSort>.5&&uSort<1.5;
@@ -167,14 +168,15 @@ vec3 thingDetail(sampler2D art,vec2 uv,vec3 c,float w){
     float r=max(1.,w*1.2);
     vec4 e=smoothstep(.10,.28,L-vec4(thTone(art,uv-vec2(r,0),0.),thTone(art,uv-vec2(0,r),0.),thTone(art,uv+vec2(r,0),0.),thTone(art,uv+vec2(0,r),0.)));
     float light=max(e.x*.7,e.y),dark=max(e.z*.8,e.w);
-    d+=(light*(1.-dark)*.15-dark*(1.-light)*.16)*(kind==1.?.5:1.);
+    d+=(light*(1.-dark)*.15-dark*(1.-light)*.16)*(kind==1.?.5:1.)*mix(1.,uEase,uTrue);
     // The body: round where the silhouette is round, darker at the foot.
     float s=tree?7.:min(6.,min(uFold.x,uFold.w)*.14),lod=clamp(log2(s*4.),2.,5.);
     vec2 n=vec2(thBody(art,uv+vec2(s,0),lod)-thBody(art,uv-vec2(s,0),lod),thBody(art,uv+vec2(0,s),lod)-thBody(art,uv-vec2(0,s),lod));
     float face=clamp(dot(n,vec2(.66,.75)),-1.,1.);
     float form=face*(uSort==2.?.08:tree?.16:.20);
     if(tree) form+=(.16-uv.y/uFold.x)*.20;
-    form-=.10*(1.-smoothstep(0.,7.,uFold.x-uv.y));
+    form-=.10*(1.-smoothstep(0.,7.,uFold.x-uv.y)); form*=mix(1.,uEase,uTrue);
+    if(uTrue>.5) return mix(c,min(c*(1.+d)*(1.+form),1.),solid);
     vec3 o=c*(1.+d)*(1.+form)*(1.+vec3(1.,.75,.35)*max(0.,face-.25)*.14);
     // Wood and leaves a little deeper than the cartridge's screen allowed.
     if(kind==3.||kind==2.) o*=vec3(1.,.955,.87);

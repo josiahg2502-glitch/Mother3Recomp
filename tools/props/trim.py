@@ -224,6 +224,80 @@ def rounds(t):
     for i,a,n in t[1]:
         for q in t[2][a:a+n]:
             if i in at and (tuple(q[1:3])==at[i] or tuple(q[1:3]) in at[i]) and t[0][q[0]][3]==2: t[0][q[0]][3]=4
+# Trees, bushes and cacti that touch a cliff, a wall or the edge of their map: run.py had seen too little of them, so they
+# lay flat in the ground. Known things first: maps, x, y, a map and place where the same one stands, and ground that is not to come along.
+AGAIN=[((191,),273,368,191,417,256,0x6a5229,0x418362),((180,),273,368,191,417,256),((891,),289,192,891,289,224,0x6a5229,0x418362),((17,),628,698,17,292,762,0x299ca4,0x10838b,0x297339),((221,),133,630,9,133,630)]
+# The rest is cut out by color: maps, box, smallest piece, its colors, the color of its outline.
+BUSH=(0x31bd73,0x20a462,0x087b4a,0x29ac6a); BURNT=(0x52316a,0x29294a,0x623973,0x390818,0x4a0818,0x6a0818,0x731020,0xa42941,0xbd5273,0x7b1831)
+CACTUS=(0x739c39,0x83c54a,0x396231,0x6a9452,0x83c56a,0x396239)
+FLAT=[((57,72),(127,0,154,31),40,(0x6a41ac,0x522994,0x392062,0x6a52c5,0x202020),0x292929),
+ ((15,),(294,144,384,190),200,BURNT,0x001818),((15,),(374,162,466,210),200,BURNT,0x001818),((15,),(384,126,476,174),200,BURNT,0x001818),
+ ((15,),(750,426,768,472),20,BURNT,0x001818),((17,85,90),(752,762,768,796),12,(0x4a9c5a,0x297339,0xc58341,0xd59452,0x835a41),0x313131),
+ ((74,),(494,164,512,192),20,(0x4a9c5a,0x297339,0x4ac573),0x313131),((87,),(66,316,146,362),200,BUSH,0x202020),((87,),(208,398,306,437),200,BUSH,0x202020),
+ ((87,),(380,300,458,352),200,BUSH,0x202020),((87,),(334,370,372,420),200,BUSH,0x202020),((465,),(110,334,142,368),30,CACTUS,0x313131),
+ ((465,),(402,366,434,392),8,CACTUS,0x313131),((21,406,407),(480,686,500,720),30,CACTUS,0x313131),((21,77,406,407),(634,464,652,500),30,CACTUS,0x313131)]
+# Where the top of one burnt crown covers the next: first and last column in the rows from 162 on.
+TOP=((413,417),(408,419),(408,421),(406,421),(406,420),(405,421),(405,425),(405,427),(403,428),(401,431))
+def flat(t):
+    shapes,maps,spots=t; here={i:[list(q) for q in spots[a:a+n]] for i,a,n in maps}; end=lambda q:q[2]+shapes[q[0]][0].shape[0]
+    def stand(i,q):
+        L=here[i]
+        if any(abs(o[1]-q[1])<3 and abs(o[2]-q[2])<3 and shapes[o[0]][0].shape==shapes[q[0]][0].shape for o in L): return   # done before
+        L.insert(next((j for j,o in enumerate(L) if end(o)>end(q)),len(L)),q); print('stands now',i,q[1:3])
+    for ids,x,y,i,u,v,*soil in AGAIN:
+        if any(abs(q[1]-x)<3 and abs(q[2]-y)<3 for q in here[ids[0]]): continue   # done before
+        k=Piece(t,i,u,v).k
+        if soil:
+            m=shapes[k][0]; Y,X=np.mgrid[y:y+m.shape[0],x:x+m.shape[1]]; p=type('at',(),{'Y':Y,'X':X}); g=np.isin(art(ids[0],p),soil)
+            if g[m].any(): e=np.pad(m,1); g=grow(np.pad(g,1)&~e|~e,~e|np.pad(g,1))[1:-1,1:-1]&m; shapes.append([m&~g,*shapes[k][1:]]); k=len(shapes)-1
+        for i in ids: stand(i,[k,x,y,0])
+    for q in here[891]:
+        if q[1:]==[321,176,22]: q[3]=0   # the one between them showed its crown only
+    for ids,(x0,y0,x1,y1),least,core,line in FLAT:
+        i=ids[0]; b=open(f'idx/{i}.idx','rb').read(); W,H=map(int,np.frombuffer(b,'<i4',2)); N=W*H
+        base,front=(np.frombuffer(b,np.uint8,N,16+k*N).reshape(H,W) for k in (0,1)); c=np.frombuffer(b,'<u4',256,16+2*N)&0xffffff
+        C=c[np.where(front>0,front,base)][y0:y1,x0:x1]; free=np.ones(C.shape,bool)
+        for k,x,y,r in here[i]:
+            m=shapes[k][0]; Y,X=np.nonzero(m if not r else m&(np.arange(m.shape[0])[:,None]<r)); Y=Y+y-y0; X=X+x-x0; o=(Y>=0)&(X>=0)&(Y<y1-y0)&(X<x1-x0); free[Y[o],X[o]]=0
+        if (x0,y0)==(374,162):
+            for v,(a,b) in enumerate(TOP): free[v,:a-x0]=free[v,b+1-x0:]=0
+        m=np.zeros(C.shape,bool)
+        for q in pieces(np.isin(C,core)&free):
+            if len(q)>=least: m[tuple(zip(*q))]=1
+        if not m.any(): continue   # done before
+        for _ in range(4 if core is BURNT else 1): m=lined(m,(C==line)&free)   # the burnt ones have black hollows
+        v,u=np.nonzero(m); shapes.append([m[v.min():v.max()+1,u.min():u.max()+1],'0','1',0])
+        for j in ids: stand(j,[len(shapes)-1,x0+int(u.min()),y0+int(v.min()),0])
+    spots.clear()
+    for m in maps: m[1:]=[len(spots),len(here[m[0]])]; spots+=here[m[0]]
+def bare(t):
+    """A tree that stands in the open has at its rim what elsewhere the next tree hides: there its outline held a piece of
+    the ground, and that stood up with it. Each such place gets an outline of its own."""
+    shapes,maps,spots=t; made={}; count=0
+    for i,a,n in maps:
+        L=spots[a:a+n]
+        if not any(shapes[q[0]][3]==1 for q in L): continue
+        b=open(f'idx/{i}.idx','rb').read(); W,H=map(int,np.frombuffer(b,'<i4',2)); N=W*H
+        base,front=(np.frombuffer(b,np.uint8,N,16+k*N).reshape(H,W) for k in (0,1)); c=np.frombuffer(b,'<u4',256,16+2*N)&0xffffff
+        C=np.pad(c[np.where(front>0,front,base)].astype(np.int64),EDGE,constant_values=-1); own=np.full(C.shape,-2); own[EDGE:-EDGE,EDGE:-EDGE]=-1
+        at=lambda q:np.s_[q[2]+EDGE:q[2]+EDGE+shapes[q[0]][0].shape[0],q[1]+EDGE:q[1]+EDGE+shapes[q[0]][0].shape[1]]
+        for j,q in enumerate(L):
+            m=shapes[q[0]][0].copy(); o=own[at(q)]
+            if q[3]: m[q[3]:]=0
+            o[m[:o.shape[0],:o.shape[1]]&(o>-2)]=j
+        mine=lambda j,q:own[at(q)].shape==shapes[q[0]][0].shape and shapes[q[0]][3]==1
+        free=Counter(C[own==-1].tolist()); leaf=Counter()
+        for j,q in enumerate(L):
+            if mine(j,q): leaf.update(C[at(q)][own[at(q)]==j].tolist())
+        land=np.isin(C,[k for k,v in free.items() if v>.01*sum(free.values()) and leaf[k]<.02*sum(leaf.values()) and max(k>>16,k>>8&255,k&255)>72])
+        for j,q in enumerate(L):
+            if not mine(j,q): continue
+            m=shapes[q[0]][0]; rim=np.pad(~m,1,constant_values=True); off=grow(rim,rim|np.pad(land[at(q)]&(own[at(q)]==j)&m,1))[1:-1,1:-1]&m
+            if off.sum()<6: continue
+            left=m&~off; key=(q[0],left.tobytes()); count+=1
+            if key not in made: made[key]=len(shapes); shapes.append([left,*shapes[q[0]][1:]])
+            spots[a+j]=[made[key],*q[1:]]
+    if count: print('ground taken out of',count,'trees,',len(made),'outlines')
 def fix(t):
     pillars(t); rounds(t)
     scraps(t); openings(t)
@@ -287,7 +361,50 @@ def fix(t):
     # Three legs of a root in the jungle stood up while the rest of it lies on the ground.
     try: drop(t,Piece(t,179,953,988).k)
     except StopIteration: pass
-    doubles(t)
+    # Crates had grass on their corners.
+    p=Piece(t,6,623,112); c=art(6,p).astype(int); p.m&=~((c>>8&255)>(c>>16&255)+40); p.done()
+    flat(t); doubles(t); bare(t); trunks(t); boxes(t); bench(t)
+def trunks(t):
+    "a burning tree stood up to its branches only and left its trunk on the ground: each gets what its own place shows of it"
+    shapes,maps,spots=t; whole=Piece(t,82,368,183); good=art(82,whole); new={}
+    for i,a,n in maps:
+        if i not in (15,81,82,83): continue
+        for q in spots[a:a+n]:
+            m=shapes[q[0]][0]
+            if q[0]==whole.k or m.shape!=whole.m.shape: continue
+            b=open(f'idx/{i}.idx','rb').read(); W,H=np.frombuffer(b,'<i4',2)
+            Y,X=np.mgrid[q[2]:q[2]+m.shape[0],q[1]:q[1]+m.shape[1]]; on=(Y>=0)&(Y<H)&(X>=0)&(X<W)
+            p=Piece(t,i,q[1],q[2]); p.Y,p.X=Y.clip(0,H-1),X.clip(0,W-1)
+            add=whole.m&(art(i,p)==good)&on; add[:57]=0; add=grow(m|add,m|add)&~m
+            if add.sum()<20: continue
+            n2=m|add; key=n2.tobytes()
+            if key not in new: new[key]=len(shapes); shapes.append([n2]+shapes[q[0]][1:])
+            q[0]=new[key]
+def boxes(t):
+    "the lower one of two flower boxes at the station lay on the ground while the upper one stood"
+    shapes,maps,spots=t; up=Piece(t,37,688,383); m=np.tile(up.m[-1],(31,1)); e=np.flatnonzero(m[-1]); m[-1,e[[0,-1]]]=0; k=None
+    def below(i,x,y): p=Piece(t,i,x,y); p.Y,p.X=np.mgrid[y+30:y+61,x:x+m.shape[1]]; return art(i,p)[:,1:-1]
+    good=below(37,688,383)
+    for at,(i,a,n) in enumerate(maps):
+        for q in list(spots[a:a+n]):
+            lower=[i2 for i2 in spots[a:a+n] if i2[1]==q[1] and i2[2]==q[2]+30]
+            if q[0]!=up.k or lower or (below(i,q[1],q[2])!=good).mean()>.1: continue
+            if k is None: k=len(shapes); shapes.append([m]+shapes[up.k][1:])
+            spots.insert(maps[at][1]+maps[at][2],[k,q[1],q[2]+30,0]); maps[at][2]+=1
+            for later in maps:
+                if later[1]>a: later[1]+=1
+def bench(t):
+    "the underside and one leg of a bench with a sign belonged to the chimney of the house in front of it"
+    shapes,maps,spots=t
+    try: p=Piece(t,33,547,128)
+    except StopIteration: return
+    if p.m.shape[0]!=11: return   # done before
+    house=Piece(t,33,545,139); c=art(33,house); X,Y=house.X,house.Y
+    mine=house.m&((Y<140)|((X<551)&(Y<143))); house.m&=~((Y<140)|((X<563)&(Y<143))); house.done()
+    m=np.zeros((15,p.m.shape[1]),bool); m[:11]=p.m
+    for y,x in zip(Y[mine],X[mine]):
+        if 0<=x-547<m.shape[1]: m[y-128,x-547]=1
+    p.m=m; p.done()
 if __name__=='__main__':
     s=open(F,encoding='utf-8',newline='').read(); nl='\r\n' if '\r\n' in s else '\n'; s=s.replace('\r\n','\n')
     t=read(s); check='--check' in sys.argv

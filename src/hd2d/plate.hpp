@@ -190,6 +190,11 @@ struct Plate {
             return made;
         });
     }
+    // Another look: the places are built again.
+    void restyle(){
+        building={};placing={};
+        stages={};home.stage={};shown=-1;
+    }
     bool view(int which,int res,const std::function<bool(Scene&,float)>& paint,int map=-1,const Cartridge* cart=nullptr,int light=0){
         if(building.valid()){
             if(building.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
@@ -255,6 +260,14 @@ struct Plate {
             const Color q=level>0?home.frame.pixel[size_t(Y)*width+X]:0;
             put(X,Y,(q>>16&255)*k,(q>>8&255)*k,(q&255)*k);
         }});
+        if(!look::clean()){                          // the cartridge's own lettering
+            parallel::rows(160*scale,[&](int from,int to){for(int y=from;y<to;y++)for(int x=0;x<240*scale;x++)if(const Color c=f.screen.pixel[size_t(y/scale)*240+x/scale]&0xffffff){
+                uint8_t* d=&out[size_t(3)*(size_t(y+oy*scale)*width+x+ox*scale)];
+                const float rest=1-float(c>>8&255)/float(std::max(bright,1));
+                for(int n=0;n<3;n++)d[n]=uint8_t(std::min(255.f,d[n]*std::max(0.f,rest)+float(c>>(16-8*n)&255)));
+            }});
+            return;
+        }
         Roll::stamp(out,width,height,roll.card(chapter,scale),0,0,Color(bright)<<16|Color(bright)<<8|Color(bright),[](int){return 1.f;});
     }
 

@@ -24,15 +24,72 @@ struct Roll {
         {0xb522bf4973e87903ull,'q'},{0xd8febd41cb67ed93ull,'r'},{0xd0a19f082edd951aull,'s'},{0x35b73a1e616d3c09ull,'t'},{0x223eb16794ed209dull,'u'},
         {0xb6f89d6cd07c6e5dull,'v'},{0x9f0b632cd8cf1500ull,'w'},{0x30e96a116f9aabcdull,'x'},{0x4d7ee107de0abc9dull,'y'},{0xa80df6a3b1ffb3b7ull,'z'},
         // The heavier letters of the very last word.
-        {0x94196d651b456e5full,'E'},{0x87b10eaa012dc9f7ull,'N'},{0x69e72a7b4c9b18e4ull,'D'},{0xe2714fb59e6cd1ebull,'?'},};
-    struct Whole{uint64_t key;const char* words;};
-    static constexpr Whole rights[]={
-        {0xcbb864d50c2ae1f6ull,"Copyrights of Game and Scenario"},
-        {0x61a76a9f25d3493bull,"reserved by SHIGESATO ITOI and Nintendo."},
-        {0x172174805590bbd3ull,"Copyright of Music"},
-        {0xe4c0d682d652bda1ull,"reserved by HAL Laboratory, Inc. and Nintendo."},
-        {0x84ec087e63fe09e9ull,"Copyright of Program"},
-        {0x5c3da58a0c63eaa4ull,"reserved by Nintendo."},};
+        {0x94196d651b456e5full,'E'},{0x87b10eaa012dc9f7ull,'N'},{0x69e72a7b4c9b18e4ull,'D'},{0xe2714fb59e6cd1ebull,'?'},{0xe30ded4b6e231cadull,'?'},{0xa881a3784bb29623ull,'\xbf'},
+        {0xbd9eed66548cbb9full,'F'},{0xbd9ef566548cc937ull,'F'},{0xbe5bd2aab0d06b03ull,'N'},{0x6aa96c1d53b70296ull,'M'},};
+    // Lines known as a whole, in Latin-1: small print, and those of some versions whose letters touch or have accents.
+    struct Whole{uint64_t key;bool thin;const char* words;};
+    static constexpr Whole whole[]={
+        {0xcbb864d50c2ae1f6ull,true,"Copyrights of Game and Scenario"},
+        {0x61a76a9f25d3493bull,true,"reserved by SHIGESATO ITOI and Nintendo."},
+        {0x172174805590bbd3ull,true,"Copyright of Music"},
+        {0xe4c0d682d652bda1ull,true,"reserved by HAL Laboratory, Inc. and Nintendo."},
+        {0x84ec087e63fe09e9ull,true,"Copyright of Program"},
+        {0x5c3da58a0c63eaa4ull,true,"reserved by Nintendo."},
+        {0xce85fbb2e4d5499dull,false,"CR\xc9""DITOS"},
+        {0xa1fd2e55afe03147ull,false,"m\xfasica"},
+        {0xae6acb6a16fa28b2ull,false,"dise\xf1o de eventos"},
+        {0x738469adf1efedeaull,false,"dise\xf1o de mensaje"},
+        {0xa82828fee4eb2477ull,false,"programaci\xf3n de sistema"},
+        {0x21f262a5c707027aull,false,"programaci\xf3n de batalla"},
+        {0x5e7897f93412ade9ull,false,"dise\xf1o de datos de batalla"},
+        {0x1e3abb9e5043ed79ull,false,"director de arte"},
+        {0x11088af000a2da7aull,false,"dise\xf1o de mapas"},
+        {0xa4e4798df82f72d2ull,false,"dise\xf1o de personajes"},
+        {0x9ccef2eb97c18b62ull,false,"dise\xf1o de monstruos"},
+        {0x509a06974018b79cull,false,"dise\xf1o de efectos"},
+        {0xe077b28b332140d9ull,false,"soporte t\xe9""cnico"},
+        {0x68a6eea34a083021ull,false,"agradecimientos especiales"},
+        {0x6663d9414e2d6b7dull,false,"agrad. muy especiales"},
+        {0x96ed38f377b267c7ull,false,"supervisi\xf3n de progreso"},
+        {0x79db554b533c1aaeull,false,"t\xfa"},
+        {0x96d86fe5bba1e4e4ull,true,"Derechos del juego y el guion"},
+        {0xe75964e730846bc7ull,true,"reservados por SHIGESATO ITOI y Nintendo."},
+        {0x7ea00e2c07a3fe30ull,true,"Derechos de la m\xfasica"},
+        {0xedff6436be137231ull,true,"reservados por HAL Laboratory, Inc. y Nintendo."},
+        {0xe4f3bf9fe5e1be67ull,true,"Derechos del programa"},
+        {0x6f0473cb41391c07ull,true,"reservados por Nintendo."},
+        {0x7856b4f2d1e7a351ull,false,"CR\xc9""DITS"},
+        {0x3efea768b512ae39ull,false,"histoire, sc\xe9nario"},
+        {0x8f7435e997c46f81ull,false,"musique"},
+        {0x692ac28fda3d417cull,false,"conception des \xe9v\xe9nements"},
+        {0x7a8d21308e6f1c58ull,false,"programmation syst\xe8me"},
+        {0x0072c7bb03c784d3ull,false,"conception donn\xe9""es de combat"},
+        {0x39e671c7903bef8cull,false,"remerciements particuliers"},
+        {0x44222aa1ef75a0a3ull,false,"supervision de l'avancement"},
+        {0x0679831cdafbf3a2ull,false,"producteur ex\xe9""cutif"},
+        {0xc4b784dd652a71e1ull,true,"Les copyrights du jeu et du sc\xe9nario sont"},
+        {0xcc40c33205c2d354ull,true,"r\xe9serv\xe9s par SHIGESATO ITOI et Nintendo."},
+        {0x3d2b6ba9868923c0ull,true,"Le copyright de la musique est r\xe9serv\xe9 par"},
+        {0xfc174830e1dcfec6ull,true,"HAL Laboratory, Inc. et Nintendo."},
+        {0x024cf9a0e835a569ull,true,"Le copyright du programme est r\xe9serv\xe9 par"},
+        {0x286784e237e7566cull,true,"Nintendo."},
+        {0x878daa75ebd5d2c7ull,false,"CR\xc9""DITOS"},
+        {0x9b2ca0a57a9467e7ull,false,"m\xfasica"},
+        {0xb68856435a4d90d5ull,false,"design de mensagens"},
+        {0xf896f6eb2fb43f16ull,false,"programa\xe7\xe3o de sistemas"},
+        {0x629fef284e55a796ull,false,"programa\xe7\xe3o de batalhas"},
+        {0xbd225e6534da05feull,false,"dire\xe7\xe3o art\xedstica"},
+        {0xa8cb69345be1124dull,false,"design de mapas"},
+        {0x7d4fe4610958d659ull,false,"design de monstros"},
+        {0xf4f33121c593b2adull,false,"artes gr\xe1""ficas"},
+        {0x7a8216223d74edbeull,false,"suporte de depura\xe7\xe3o"},
+        {0x0ebd816f46d2d196ull,false,"depura\xe7\xe3o sonora"},
+        {0x5a0bbca7de2b346eull,false,"depura\xe7\xe3o"},
+        {0x2097919f928dca17ull,false,"suporte t\xe9""cnico"},
+        {0xbfb6eb5aaccc1c83ull,false,"agradecimentos especiais"},
+        {0x27e7d22a81409e63ull,false,"agradecimentos"},
+        {0x551bb920ab051b6dull,false,"muito especiais"},
+        {0xb550ce8761cbc116ull,false,"supervis\xe3o de progresso"},};
     // Nothing else in the game has its words on a layer set up like this, with a window for the pictures.
     static bool is(const FieldFrame& f){
         return (f.io.u16(0)&0xe100)==0x2100&&f.io.u16(8)==0x9e48&&(f.io.u16(0x4a)&63)==0x21&&f.tags.size()==240*160&&f.video.n>=0x18000;
@@ -63,15 +120,19 @@ struct Roll {
     }
     // Words from x on, or around it. The capitals are cap pixels high.
     static std::vector<opening::Shape> set(const std::string& words,float x,float base,float cap,float track,bool bold,bool middle,int k){
-        const auto& font=bold?opening::bold:opening::letters;
+        // The credits' own words only need the letters of Latin-1.
+        const auto glyph=[&](char c)->const opening::Letter&{
+            const auto u=static_cast<unsigned char>(c);
+            return u>=128?bold?Sheet::strong(u):Sheet::outline(u):(bold?opening::bold:opening::letters)[u-32];
+        };
         const float em=cap/opening::capital;
         float wide=-track;
-        for(char c:words)wide+=font[c-32].wide*em+track;
+        for(char c:words)wide+=glyph(c).wide*em+track;
         float at=middle?x-wide/2:x;
         std::vector<opening::Shape> out;
         for(char c:words){
-            if(c!=' ')out.push_back(opening::draw({0,font[c-32].mark,at,base,em/1000,em/1000,0},float(k),0,0));
-            at+=font[c-32].wide*em+track;
+            if(c!=' ')out.push_back(opening::draw({0,glyph(c).mark,at,base,em/1000,em/1000,0},float(k),0,0));
+            at+=glyph(c).wide*em+track;
         }
         return out;
     }
@@ -113,7 +174,7 @@ struct Roll {
             const uint64_t h=key(column,x,e,std::countr_zero(all));
             const auto* c=std::find_if(std::begin(letters),std::end(letters),[&](const Known& q){return q.key==h;});
             if(c==std::end(letters))return false;
-            if(last>=0&&x-last>=5)l.words+=' ';
+            if(last>=0&&x-last>=6)l.words+=' ';
             l.words+=c->c;last=x=e;
         }
         return !l.words.empty();
@@ -123,7 +184,8 @@ struct Roll {
         const auto over=[&](size_t from,size_t to){for(size_t i=from;i<to;i+=8){uint64_t v;std::memcpy(&v,f.video.p+i,8);h=Sheet::hash(h,v);h^=h>>29;}};
         over(0x8000,0x10000);
         if(h==seen)return;
-        seen=h;lines.clear();
+        seen=h;
+        const auto before=std::move(lines);lines.clear();
         const size_t map=(f.io.u16(8)>>8&31)*0x800,tiles=(f.io.u16(8)>>2&3)*0x4000;
         std::vector<uint8_t> ink(256*512),bank(64);
         for(int cy=0;cy<64;cy++)for(int cx=0;cx<32;cx++){
@@ -145,13 +207,20 @@ struct Roll {
                 for(int x=0;x<256;x++)for(int v=y;v<e;v++)if(ink[size_t(v)*256+x])column[size_t(x)]|=1u<<(v-y),from=std::min(from,x),to=x+1,l.raw.push_back({int16_t(x),int16_t(v)});
                 l.x=from;l.wide=to-from;
                 const uint64_t all=key(column,from,to,0);
-                for(const auto& w:rights)if(w.key==all)l.words=w.words,l.thin=true;
+                for(const auto& w:whole)if(w.key==all)l.words=w.words,l.thin=w.thin;
                 if(e-y==1&&to-from>40)l.rule=true;
                 else if(l.words.empty()&&!read(column,l))l.words.clear();
                 // Some letters go below the line: it is where most of them end.
                 std::array<int,16> feet{};
                 for(int x=from;x<to;x++)if(const unsigned c=column[size_t(x)])feet[size_t(31-std::countl_zero(c))]++;
                 l.base=y+int(std::max_element(feet.begin(),feet.end())-feet.begin())+1;
+                // The game writes one half of the layer at a time. A line across both keeps its words while one part is
+                // gone, and waits for the other part when it is new.
+                if(l.words.empty()&&!l.rule&&(y%256==0||e%256==0)){
+                    const auto o=std::find_if(before.begin(),before.end(),[&](const Line& q){return !q.words.empty()&&q.top<=y&&q.top+20>e&&std::abs(q.x-l.x)<4&&q.top/256!=(q.base-1)/256;});
+                    if(o!=before.end())lines.push_back(*o);
+                    y=e;continue;
+                }
                 lines.push_back(std::move(l));
             }
             y=e;
@@ -190,7 +259,7 @@ struct Roll {
                     out[size_t(3)*(size_t(Y)*width+X)+n]=uint8_t(float(ink>>(16-8*n)&255)*part(Y));
                 continue;
             }
-            if(l.words.empty()){
+            if(l.words.empty()||!look::clean()){         // the cartridge's own pixels
                 for(const auto& [x,v]:l.raw)for(int Y=v*k+y;Y<(v+1)*k+y;Y++)if(unsigned(Y)<unsigned(height))for(int X=(x+ox)*k;X<(x+1+ox)*k;X++)for(int n=0;n<3;n++)
                     out[size_t(3)*(size_t(Y)*width+X)+n]=uint8_t(float(ink>>(16-8*n)&255)*part(Y));
                 continue;
@@ -219,7 +288,18 @@ struct Roll {
             if(int(std::max({c>>16&255,c>>8&255,c&255}))*2>most)column[size_t(x)]|=1u<<(y-top);
         }
         Line l;
-        if(!read(column,l)||std::string("END?").rfind(l.words,0))return false;
+        if(!read(column,l))return false;
+        std::replace(l.words.begin(),l.words.end(),'l','I');      // some versions' narrow I
+        static constexpr const char* ends[]={"END?","\xbf""FIN?","FIN?","FINE?","FIM?"};
+        if(std::none_of(std::begin(ends),std::end(ends),[&](const std::string& w){return !w.rfind(l.words,0);}))return false;
+        if(!look::clean()){
+            std::fill(out.begin(),out.end(),uint8_t(0));
+            for(int Y=(top+oy)*k;Y<(bottom+oy)*k;Y++)for(int X=(from+ox)*k;X<(to+ox)*k;X++){
+                const Color c=s.pixel[size_t(Y/k-oy)*240+X/k-ox];
+                for(int n=0;n<3;n++)out[size_t(3)*(size_t(Y)*W*k+X)+n]=uint8_t(c>>(16-8*n));
+            }
+            return true;
+        }
         if(l.words!=lastWords||lastScale!=k)lastWords=l.words,lastScale=k,last=slab(set(l.words,float(from+ox),float(bottom+oy),7.4f,.9f,true,false,k),k,false);
         std::fill(out.begin(),out.end(),uint8_t(0));
         stamp(out,W*k,H*k,last,0,0,Color(most)<<16|Color(most)<<8|Color(most),[](int){return 1.f;});

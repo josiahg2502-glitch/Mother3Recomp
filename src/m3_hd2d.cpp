@@ -12,6 +12,7 @@
 #include <memory>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gba_bus.h"
@@ -107,6 +108,18 @@ struct Renderer {
         if (v.on) scene.shot = {true, v.words, v.x, v.y, v.near_by, &m3photo::soften};
         else scene.shot = {};
         scene.chapter = as ? std::atoi(as) : m3chapter::at([&](std::uint32_t at) { return f.ram.get(at); }).chapter;
+    }
+    // The player chose another look: what was built for the last one is built again.
+    void restyle() {
+        look::letters = m3extras::get(m3extras::kLetters);
+        look::stage = m3extras::get(m3extras::kStage);
+        look::figures = m3extras::get(m3extras::kFigures);
+        if (look::chosen.exchange(m3extras::get(m3extras::kLook)) == m3extras::get(m3extras::kLook)) return;
+        if (loading.valid()) stale.push_back(std::move(loading));
+        arrived.reset();
+        loading_map = vetted = -1;
+        scene.stage.id = -1;
+        plate.restyle();
     }
     heard::Sounds sounds;
     void listen() {
@@ -402,6 +415,10 @@ struct Village {
     Scene home;
     std::future<Stage> building;               // destroyed before the cartridge it reads
     Village(const std::uint8_t* rom, std::size_t size, int map) : cart(rom, size) {
+        look::chosen = m3extras::get(m3extras::kLook);
+        build(map);
+    }
+    void build(int map) {
         building = std::async(std::launch::async, [this, map] {
             Stage made;
             made.build(map, cart.field(map), 0);
@@ -410,6 +427,7 @@ struct Village {
     }
 };
 std::unique_ptr<Village> opening_place;
+[[maybe_unused]] const std::string& shaders_kept = gpu3d::keptIn() = "recomp_cache";  // where the runtime keeps what it builds
 std::unique_ptr<Renderer> renderer;
 int zoom_level = 0;
 int detail = 1;
@@ -443,10 +461,33 @@ void set_zoom(int level) {
 
 // 1 = 960x540, 2 = 1920x1080, 4 = 3840x2160 (at 1.0x camera zoom).
 int detail_now() { return detail; }
+static bool automatic = false;
+static int behind = 0;  // pictures that took too long, less those that did not
+void set_automatic(bool on) { automatic = on; }
 void set_detail(int level) {
+    behind = 0;
     detail = level >= 4 ? 4 : std::clamp(level, 1, 2);
     resize();
 }
+namespace {
+// How long the pictures of one frame took. A 60th of a second has to hold the game and its sound as well,
+// and where most frames of four seconds did not fit, a smaller picture is the better one.
+float spent = 0;
+struct Timed {
+    bool counts = true;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~Timed() { if (counts) spent += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count(); }
+};
+void keep_up() {
+    static const float limit = [] { const char* ms = std::getenv("M3_HD2D_LIMIT"); return ms ? float(std::atof(ms)) : 13.0f; }();
+    const bool late = std::exchange(spent, 0.0f) > limit;
+    if (!automatic || detail <= 1 || m3photo::view().on) return;
+    behind = std::max(0, behind + (late ? 1 : -1));
+    if (behind < 240) return;
+    std::fprintf(stderr, "[mother3:hd2d] the pictures take too long, so they are drawn in 540p from here\n");
+    set_detail(1);
+}
+}  // namespace
 
 // The small life added to the field: see life.hpp.
 static std::atomic_bool life_on{true};
@@ -477,6 +518,7 @@ const std::uint32_t* village(const std::uint8_t* rom, std::size_t size, int map,
     if (failed) return nullptr;
     if (!opening_place) opening_place = std::make_unique<Village>(rom, size, map);
     Village& v = *opening_place;
+    if (look::chosen.exchange(m3extras::get(m3extras::kLook)) != m3extras::get(m3extras::kLook)) v.build(map);
     if (v.building.valid()) {
         if (v.building.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
         v.home.stage = v.building.get();
@@ -519,7 +561,10 @@ const std::uint8_t* remaster(const std::uint8_t* rgb, unsigned& width, unsigned&
     if (!renderer || !bus || !ppu || !rgb || width != 320 || height != 180) return nullptr;
     auto& r = *renderer;
     r.field_shown = r.fight_shown = r.argb = false;
-    r.scene.lazy = std::exchange(r.between_shown, false);
+    // With moments in between, the frame itself is drawn only if it is shown after all: between(1) does that.
+    // Drawn here as well, one late picture would cost the next frame two.
+    r.scene.lazy = std::exchange(r.between_shown, false) || m3smooth::wanted();
+    r.restyle();
     auto& f = r.input;
     // Copies: the last moment of this frame is completed after the guest has run on.
     const auto own = [](std::vector<std::uint8_t>& to, const std::uint8_t* from, std::size_t n) -> FieldFrame::RegionView {
@@ -931,6 +976,8 @@ const std::uint8_t* ease(const std::uint8_t* picture, unsigned width, unsigned h
 }  // namespace
 
 const std::uint8_t* render(const std::uint8_t* rgb, unsigned& width, unsigned& height) {
+    keep_up();
+    const Timed timed;
     laid = eased = developed = false;
     const bool hall_open = seated();
     const auto* picture = remaster(rgb, width, height);
@@ -969,6 +1016,7 @@ const std::uint8_t* render(const std::uint8_t* rgb, unsigned& width, unsigned& h
     return ease(photo(original(picture, width, height), width, height), width, height);
 }
 const std::uint8_t* between(float t, unsigned& width, unsigned& height) {
+    const Timed timed{t >= 1};
     // The original alone has nothing between two of its frames.
     if (t < 1 && laid && m3switch::share() >= 1) return nullptr;
     // Nothing moves in photo mode that needs more than the frame itself.

@@ -70,6 +70,7 @@ struct BattleStage {
     } shot;
     FightPanels panels;
     Figures figures;
+    bool flowing=true;                            // patterns and effects with smooth outlines and a surface, not in their own pixels
     std::array<Line,160> last{};                  // the scroll of the frame before
     uint64_t drawn=0;                             // the frame shot shows, counted by the host
     bool follows=false;                           // that frame came right after the one before it
@@ -163,7 +164,7 @@ struct BattleStage {
 
     // The figures and words are set anew, over everything: what they hide comes back.
     void uncover(const FieldFrame& f,const std::array<uint16_t,512>& palette){
-        if(figures.words.empty())return;
+        if(figures.words.empty()||!look::clean())return;
         std::array<uint8_t,1024> bytes;
         std::memcpy(bytes.data(),palette.data(),bytes.size());
         const auto view=[](const FieldFrame::RegionView& v){return gba_scene::MemView{v.p,v.n};};
@@ -229,6 +230,7 @@ struct BattleStage {
     // path is evened out, and they are drawn along it, over the smooth outlines of the rest.
     static void strokes(const std::vector<uint8_t>& shape,int n,std::vector<uint8_t>& fine){
         constexpr int w=240,h=160;
+        if(!look::flowing())return outline(shape,w,h,false,n,fine);
         const auto at=[&](int x,int y){return x<0||y<0||x>=w||y>=h?0:int(shape[y*w+x]);};
         struct Point{int link[2]={-1,-1},many=0;float x=0,y=0;};
         std::vector<Point> points;
@@ -342,6 +344,15 @@ struct BattleStage {
     static void outline(const std::vector<uint8_t>& shape,int wide,int high,bool wraps,int n,std::vector<uint8_t>& fine){
         constexpr int R=4,D=2*R+1;
         const int F=FINE*wide;
+        if(!look::flowing()){
+            fine.resize(size_t(F)*FINE*high);
+            parallel::rows(high,[&](int from,int to){for(int y=from;y<to;y++){
+                uint8_t* row=&fine[size_t(y)*FINE*F];
+                for(int x=0;x<wide;x++)std::fill_n(row+x*FINE,FINE,shape[size_t(y)*wide+x]);
+                for(int v=1;v<FINE;v++)std::copy_n(row,F,row+size_t(v)*F);
+            }});
+            return;
+        }
         const auto col=[&](int x){return wraps?x&(wide-1):std::clamp(x,0,wide-1);};
         const auto line=[&](int y){return (wraps?y&(high-1):std::clamp(y,0,high-1))*wide;};
         static const auto weight=[]{
@@ -452,6 +463,7 @@ struct BattleStage {
     }
     static void carve(Pattern& p){
         constexpr int F=CARVED*N,M=F-1,F8=FINE*N;
+        if(!look::flowing()){p.relief.assign(size_t(F)*F,0);return;}
         static std::vector<float> a,b,wide,wide2;             // one fight at a time
         a.resize(size_t(F)*F);b.resize(size_t(F)*F);wide.assign(N*N,0);wide2.resize(N*N);
         const auto soften=[](std::vector<float>& from,std::vector<float>& to,int size,float s){
@@ -573,6 +585,7 @@ struct BattleStage {
         shown=palette;
         paletteFrame=frame;
         if(!layout(f)||f.tags.size()!=240*160)return why="layout",false;
+        if(flowing!=look::flowing()){flowing=!flowing;for(auto& p:pattern)p={};for(auto& e:smooth)e={};}
         figures.read(f);
         lift(f,effect,before);
         uncover(f,before);
@@ -641,6 +654,14 @@ struct BattleStage {
             Foe& q=foes[into];
             q.x0=std::min(q.x0,x);q.y0=std::min(q.y0,y);q.x1=std::max(q.x1,x+w);q.y1=std::max(q.y1,y+h);
             owner[i]=into;
+            // A piece in the middle can join what lay apart until now, one above the other.
+            for(size_t n=foes.size();n-->size_t(into)+1;){
+                const Foe r=foes[n];Foe& k=foes[into];
+                if(r.pal!=pal||r.ally!=ally||r.y0>k.y1||r.y1<k.y0||2*(std::min(k.x1,r.x1)-std::max(k.x0,r.x0))<std::min(k.x1-k.x0,r.x1-r.x0))continue;
+                k.x0=std::min(k.x0,r.x0);k.y0=std::min(k.y0,r.y0);k.x1=std::max(k.x1,r.x1);k.y1=std::max(k.y1,r.y1);
+                foes.erase(foes.begin()+long(n));
+                for(auto& o:owner)if(o==int(n))o=into;else if(o>int(n))--o;
+            }
         }
         for(int y=0;y<160;y++)for(int x=0;x<240;x++)if(int n=foeAt(x,y);n>=0){
             Foe& q=foes[n];
@@ -737,6 +758,7 @@ struct BattleStage {
             glow[i]=std::max(glow[i],ember[i]*.84f);
             lit|=glow[i]>2;
         }
+        if(look::style()==look::original)lit=false,std::fill(glow.begin(),glow.end(),0.f);
         ember=glow;
         if(lit&&bright)shine();
         // A hit shakes the stage and bares a few lines past its edge, where the pattern lies elsewhere.
@@ -794,7 +816,7 @@ struct BattleStage {
             for(int y=top;y<bottom;y++){
                 float sum=flat[y],all=1;
                 // Both sides or neither, so a slope keeps its place beside a cut.
-                if(turns<12)for(int n=1;n<=5&&y-n>=top&&y+n<bottom&&!cut[v][i][y-n+1]&&!cut[v][i][y+n];n++){
+                if(flowing&&turns<12)for(int n=1;n<=5&&y-n>=top&&y+n<bottom&&!cut[v][i][y-n+1]&&!cut[v][i][y+n];n++){
                     const float w=std::exp(-n*n/9.f);
                     sum+=w*(flat[y-n]+flat[y+n]);all+=2*w;
                 }
@@ -804,6 +826,7 @@ struct BattleStage {
         auto bend=[&](float row,bool vertical,int i){   // the raster wave between two native rows
             const int y=std::clamp(int(std::floor(row)),top,bottom-2);
             const float* c=curve[vertical][i];
+            if(!flowing)return c[std::clamp(int(std::floor(row)),top,bottom-1)];
             const float t=std::clamp(row-y,0.f,1.f);
             if(cut[vertical][i][y+1])return c[y+(t>=.5f)];
             return c[y]+(c[y+1]-c[y])*t;
@@ -812,7 +835,8 @@ struct BattleStage {
         const float t=since-1+moment,scaled=1-.09f*(t<=2?0.f:t<7?(t-2)/5:t<37?(37-t)*(37-t)/900:0.f);
         const float span=float(bottom-1-top);
         std::vector<float> side(width);
-        for(int x=0;x<width;x++){const float e=std::max(0.f,(std::abs(x+.5f-width/2)/scale-90)/70);side[x]=1-(.16f+.16f*sprite32::bold())*e*e;}
+        const float lean=look::own()?look::ease():1.f;            // how strong the light on the stage is
+        for(int x=0;x<width;x++){const float e=std::max(0.f,(std::abs(x+.5f-width/2)/scale-90)/70);side[x]=1-lean*(.16f+.16f*sprite32::bold())*e*e;}
         const int taps=scale>=12?1:2;
         // Each layer's surface shows as far as the layer itself does.
         // In a white flash the stage is white to its edges, without light, shade or grain.
@@ -834,7 +858,7 @@ struct BattleStage {
             std::vector<int> ia(width),ib(width);
             for(int Y=from;Y<to;Y++){
                 const float cy=(Y+.5f)/scale;
-                float shade=cy<seam?1-(.20f+.18f*sprite32::bold())*std::pow((seam-cy)/seam,1.3f):1-.10f*(cy-seam)*(cy-seam)/((H-seam)*(H-seam));
+                float shade=cy<seam?1-lean*(.20f+.18f*sprite32::bold())*std::pow((seam-cy)/seam,1.3f):1-lean*.10f*(cy-seam)*(cy-seam)/((H-seam)*(H-seam));
                 const auto turned=[](float v){return v-N*std::floor(v/N)+4*N;};
                 struct Run{const uint8_t *a,*b;const int8_t *ra,*rb;float ua,ub,step;}run[2];
                 constexpr int FN=FINE*N,CN=CARVED*N;
@@ -879,11 +903,11 @@ struct BattleStage {
                 }
                 for(int X=0;X<width;X++)k[X]=shade*side[X]/(taps*taps);
                 if(cy>seam-5)for(int x=0;x<W;x++){
-                    const float less=1-(.40f+.12f*sprite32::bold())*dark[int(cy)*W+x];
+                    const float less=1-std::min(1.f,2*lean)*(.40f+.12f*sprite32::bold())*dark[int(cy)*W+x];
                     for(int X=x*scale;X<(x+1)*scale;X++)k[X]*=less;
                 }
                 const float py=(cy-seam-34)/(cy<seam+34?74.f:52.f),pyy=py*py;
-                if(pyy<1)for(int X=0;X<width;X++){const float e=std::max(0.f,1-(across[X]+pyy));k[X]*=1+(.20f+.14f*sprite32::bold())*e*e;}
+                if(pyy<1)for(int X=0;X<width;X++){const float e=std::max(0.f,1-(across[X]+pyy));k[X]*=1+lean*(.20f+.14f*sprite32::bold())*e*e;}
                 if(white>0)for(int X=0;X<width;X++)k[X]+=(1.f/(taps*taps)-k[X])*white;
                 if(glows){
                     std::array<__m128,W/4> cell;      // the row of cells at this height
@@ -955,7 +979,7 @@ struct BattleStage {
         // Two steps of the fine picture each way make the edge soft.
         const auto place=[&](int at,float from,int most){
             const float v=((at+.5f)/scale-from)/size*FINE;
-            const int a=int(std::floor(v-.5f)),b=int(std::floor(v+.5f));
+            const int a=int(std::floor(flowing?v-.5f:v)),b=int(std::floor(flowing?v+.5f:v));
             if(b<0||a>=most)return std::array<int,2>{-1,-1};
             return std::array<int,2>{std::clamp(a,0,most-1),std::clamp(b,0,most-1)};
         };
@@ -990,6 +1014,6 @@ struct BattleStage {
             }
         }});
         }
-        if(!bare)figures.draw(out,width,height,scale,ox,oy);
+        if(!bare&&look::clean())figures.draw(out,width,height,scale,ox,oy);
     }
 };

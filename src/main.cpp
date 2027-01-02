@@ -186,7 +186,7 @@ const char* const kMother3CursorChoices[] = {"Feather", "Dot", "Default"};
 const char* const kMother3SpeedChoices[] = {"Normal", "2x", "3x", "4x"};
 const char* const kMother3ZoomChoices[] = {"1.0x Normal", "1.25x Medium", "1.5x Wide"};
 #if defined(_WIN32)
-const char* const kMother3DetailChoices[] = {"540p", "1080p", "4K"};
+const char* const kMother3DetailChoices[] = {"Auto", "540p", "1080p", "4K"};
 const char* const kMother3SmoothChoices[] = {"60", "Fast screens", "Always"};
 #endif
 const char* const kMother3BlackBarChoices[] = {"None", "Less", "Default"};
@@ -233,8 +233,8 @@ const RecompRuntimeUiItem kMother3ExtraUiItems[] = {
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kMother3ZoomChoices, 3, nullptr},
 #if defined(_WIN32)
     {"m3.hd_detail", "Graphics", "HD field resolution",
-     "Resolution of the picture. 4K needs a strong graphics card.",
-     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kMother3DetailChoices, 3, nullptr},
+     "Auto lowers it where the computer is too slow. 4K needs a strong graphics card.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, kMother3DetailChoices, 4, nullptr},
     {"m3.smooth", "Graphics", "Smooth motion",
      "Draws a picture for every refresh of a screen of 100 Hz or more, such as 120 or 144.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kMother3SmoothChoices, 3, nullptr},
@@ -302,7 +302,9 @@ const std::vector<RecompRuntimeUiItem>& ui_items() {
         std::vector<RecompRuntimeUiItem> v(std::begin(kMother3ExtraUiItems), std::end(kMother3ExtraUiItems));
         for (const auto& e : m3extras::kItems) {
             auto at = std::find_if(v.rbegin(), v.rend(), [&](const auto& i) { return !std::strcmp(i.section, e.section); });
-            const auto place = at == v.rend() ? v.end() - 1 : at.base();
+            auto place = at == v.rend() ? v.end() - 1 : at.base();
+            if (const int n = int(&e - m3extras::kItems.data()); n < m3extras::kFirst)
+                place = std::find_if(v.begin(), v.end(), [&](const auto& i) { return !std::strcmp(i.section, e.section); }) + n;
             v.insert(place, {e.ui, e.section, e.label, e.help, e.names ? RECOMP_RUNTIME_UI_CHOICE : RECOMP_RUNTIME_UI_BOOL, 0,
                              e.most, 1, e.names, e.names ? e.most + 1 : 0, nullptr});
         }
@@ -347,7 +349,8 @@ int mother3_ui_get(const char* key, int* value_out) {
         return 1;
     }
     if (std::strcmp(key, "m3.hd_detail") == 0) {
-        *value_out = m3settings::load(m3_exe_dir()).hd_detail / 2;
+        const auto s = m3settings::load(m3_exe_dir());
+        *value_out = s.hd_auto ? 0 : 1 + s.hd_detail / 2;
         return 1;
     }
 #if defined(_WIN32)
@@ -512,10 +515,11 @@ int mother3_ui_set(const char* key, int value) {
         return 1;
     }
     if (std::strcmp(key, "m3.hd_detail") == 0) {
-        const int detail = value >= 2 ? 4 : value + 1;
-        m3hd2d::set_detail(detail);
         auto s = m3settings::load(m3_exe_dir());
-        s.hd_detail = detail;
+        s.hd_auto = value == 0;
+        s.hd_detail = value == 0 ? m3settings::usual_detail() : value >= 3 ? 4 : value;
+        m3hd2d::set_automatic(s.hd_auto);
+        m3hd2d::set_detail(s.hd_detail);
         m3settings::save(m3_exe_dir(), s);
         return 1;
     }
@@ -1022,7 +1026,7 @@ int mother3_main(int argc, char** argv) {
                 m3page::available = m3native::same_engine(rom, size);
                 m3languages::speak(hash ? m3languages::of(hash) : m3languages::kOwn);
                 recomp_runtime_ui_translate = [](const char* english) { return m3languages::say(english); };
-                if (m3page::available) m3letters::learn(rom);
+                if (m3page::available) m3letters::learn(rom), m3bonus::attach(rom, m3languages::say("Bonus"));
                 // What is said in another language has a file of its own.
                 if (m3page::available && hash && std::strncmp(hash, "306fb887", 8) && std::strncmp(hash, "4ffe71ce", 8))
                     m3log::start(std::filesystem::path(m3_exe_dir()) / ("story-log-" + std::string(hash, 8) + ".txt"));
@@ -1096,6 +1100,7 @@ int mother3_main(int argc, char** argv) {
         g_camera_zoom.store(saved.camera_zoom, std::memory_order_relaxed);
 #if defined(_WIN32)
         m3hd2d::set_zoom(saved.camera_zoom);
+        m3hd2d::set_automatic(saved.hd_auto);
         m3hd2d::set_detail(saved.hd_detail);
         m3hd2d::set_life(saved.life);
         set_hdr(saved.hdr);

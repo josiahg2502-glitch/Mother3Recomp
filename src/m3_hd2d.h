@@ -6,6 +6,7 @@
 namespace m3hd2d {
 void set_zoom(int level);
 void set_detail(int level);
+void set_automatic(bool on);  // down to 540p where the computer cannot keep up
 int detail_now();
 void set_life(bool on);
 bool life();

@@ -110,7 +110,7 @@ struct Making {
         Image art;
         try{art=cart.character(unsigned(v.who),v.facing,v.step);}catch(const std::exception&){art=Image(64,64);}
         std::vector<float> turn;
-        const Image now=sprite32::shade(art,&turn);
+        const Image now=sprite32::shade(art,&turn,true);
         Image clay(art.w,art.h);
         for(size_t i=0;i<turn.size();i++)if(art.pixel[i])clay.pixel[i]=turn[i]<-9?0xff4a4248u:sprite32::ramp(0xffcfc2b8u,turn[i]);
         const auto count=[](const Image& a){std::set<Color> seen;for(Color c:a.pixel)if(c)seen.insert(c);return int(seen.size());};

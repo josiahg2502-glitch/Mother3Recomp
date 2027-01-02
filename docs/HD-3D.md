@@ -71,6 +71,17 @@ the reference for how clean it should look.
 - `parallel::rows` callbacks must not throw or start another `rows`. Its pool is never destroyed on purpose.
 - The camera stops at the map edge, as the game's does, but never pushes the original screen out of view.
 
+## Art styles
+
+`src/hd2d/look.hpp` holds the player's choices. `look::own()` is true for Original and Faithful: the cartridge's colors stay, and
+every mark is a whole art pixel. `look::ease()` scales light and shade (0, .5, 1). `look::clean()` and `look::flowing()` say
+whether letters and battle patterns get smooth outlines, `look::modeled()` whether characters have light and shade of their own (Vivid). Vivid must stay the 2.0 picture, pixel for pixel: gate new work on `own()`.
+
+- Parts of the style are painted into the map when it is built (ground bridge, plants, vistas, sky). A new choice therefore
+  drops the built maps (`restyle()` in `m3_hd2d.cpp`), and the last picture stands until the new one is there.
+- Pixel letters are the native pixels, so they work in every language. Leave them in the picture instead of finding the words.
+- To compare: `M3_HD2D_LOOK` 0/1/2, `M3_HD2D_LETTERS` and `M3_HD2D_STAGE` 1 (pixels) or 2 (smooth).
+
 ## Loading, shaders and smooth motion
 
 - `Stage` and `gpu3d::Ready` are built on a worker. The game thread uploads them in slices into a spare `Loaded` set and
@@ -85,6 +96,9 @@ the reference for how clean it should look.
   (`Scene::aim`). What does not change between moments (tiles, far view, poses, still shadows) is kept on the card per `Scene::turn`.
 - Fights split into `BattleStage::measure`, once per frame, and `paint`, once per picture. Only the pattern scroll moves
   in between.
+- `gpu3d::Renderer::draw`: things go front to back and the ground last, so set every uniform a pass needs itself; `uNear` is a grid
+  of 32 texels that says which lamps reach where. With smooth motion the full frame is always `pending` at first: drawn at
+  once as well, one late picture would cost the next frame two.
 - Anything that advances with time in the renderer must use `Scene::now`, not the moment being drawn.
 - `M3_HD2D_BETWEEN=0.5` with `M3_HD2D_WATCH` saves in-between pictures as `<frame>m.ppm`.
 - A change in `gbarecomp/` needs a new `patches/gbarecomp-runtime.patch` and its sha256 in `dependencies.lock.json`.
@@ -117,8 +131,8 @@ the reference for how clean it should look.
 
 ## Known gaps
 - The map on parchment (219) stays native: its layers are blended into one page.
-- Trees that touch a cliff or each other in the art stay painted flat, without a cast shadow.
+- The shallow pond rows right under a wall show hairlines of plain water between rows of foam (800, 467).
 - Maps smaller than the view are mirrored at their border. Four that showed it are widened first (`surround.hpp`): `Stage::margin`
   is how far their own first column has moved, so add it to any coordinate that comes from the game.
-- 4K holds 60 fps on an RTX 4070 SUPER with an i7-14700KF on ordinary maps. The burning forest (81) still has about
-  8% late frames there.
+- 4K on an RTX 4070 SUPER with an i7-14700KF shows a picture for every frame of the game on the heaviest maps (51, 81, 95,
+  179, 190). Above 60 Hz they get about 60 to 100 pictures a second there, not all 144.

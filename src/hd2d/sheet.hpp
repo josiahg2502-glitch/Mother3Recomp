@@ -3,7 +3,12 @@
 // display: smooth frames, real letters, and everything else in its own hard pixels. The same
 // layers in the original's size have to give the original's picture, or this stays out of it.
 #include "frame.hpp"
+#include "look.hpp"
 #include "opening.hpp"
+#include <algorithm>
+#include <tuple>
+#include <mutex>
+#include <memory>
 #include <map>
 #include <bit>
 #include "sheet_data.hpp"
@@ -38,10 +43,14 @@ struct Sheet {
         std::array<uint16_t,16> column{};  // those pixels, from the first column with ink
         bool close=false;                  // what follows begins under its last column
     };
+    // How the cartridge writes the words in which an I could be an l, by what they look like: whole ones, and
+    // how those begin that are still being written.
+    struct Spelling{std::unordered_map<Text,Text> whole,begun;};
     struct Font {
         std::unordered_map<uint64_t,Letter> all;
         bool russian=false;                // letters that look alike may be either
         float cell=0;                      // Japanese: every letter stands in a square of its own, this is the size of an em
+        std::shared_ptr<const Spelling> words;
         void add(const Letter& l){auto& q=all.try_emplace(l.key,l).first->second;q.close|=l.close;}
     };
     Font font,small,signs;                 // the game's; signs: with its arrows, hearts and the like, which have no letter
@@ -238,6 +247,7 @@ struct Sheet {
             if(const char16_t is=named(glyph::small,whole(column));is!=kSign)add(small,column,is);
         }
         small.russian=signs.russian=font.russian;
+        small.words=signs.words=font.words=spelling(rom);
     }
     // Here the cartridge says itself which letter is which: by their Shift-JIS codes, in ten rows of
     // sixteen and in eight of eight.
@@ -264,7 +274,75 @@ struct Sheet {
             add(small,tag,is);
         });
         font.cell=10;small.cell=7.9f;
+        small.words=font.words=spelling(rom);
         signs=font;
+    }
+    static constexpr size_t kScript=0x1370000,kScriptEnd=0x140c000;
+    // A short word is another beside an apostrophe: I and l', lil and li'l.
+    static Text beside(Text word,char16_t before,char16_t after){
+        if(before==u'\'')word.insert(word.begin(),before);
+        if(after==u'\'')word+=after;
+        return word;
+    }
+    // And the first of a sentence has a capital: Io and lo.
+    static bool opens(char16_t before){return before&&Text(u"@.!?\"<(").find(before)!=Text::npos;}
+    static std::shared_ptr<const Spelling> spelling(const uint8_t* rom){
+        static std::mutex one;
+        static std::map<uint64_t,std::shared_ptr<const Spelling>> known;
+        uint64_t k=seed;
+        for(size_t i=kScript;i<kScriptEnd;i+=8){uint64_t v;std::memcpy(&v,rom+i,8);k=hash(k,v);}
+        const std::lock_guard lock(one);
+        auto& is=known[k];
+        if(is)return is;
+        const Text names=numbered(rom);
+        std::unordered_map<Text,std::unordered_map<Text,int>> whole,begun;
+        Text word;
+        char16_t last=u' ',ahead=u' ',sign=0;          // what stood before the word, what stands before the next, and the last that was no space
+        const auto end=[&](char16_t by){
+            Text looks=word;
+            std::replace(looks.begin(),looks.end(),u'l',u'I');
+            last=std::exchange(ahead,by);
+            const bool first=opens(std::exchange(sign,by!=u' '?by:word.empty()?sign:u' '));
+            if(first&&looks.find(u'I')!=looks.npos)++whole[u"."+looks][word];
+            if(word.size()<3&&looks.find(u'I')!=looks.npos)++whole[beside(looks,last,by)][word];
+            if(word.size()>2&&word.size()<24)for(size_t n=looks.find(u'I');n<looks.size();n++)++(n+1<looks.size()?begun:whole)[looks.substr(0,n+1)][word.substr(0,n+1)];
+            word.clear();
+        };
+        if(isJapanese(rom)){
+            std::array<char16_t,3> near{u' ',u' ',u' '};
+            for(const auto& [a,b]:{std::array<size_t,2>{0xCFA000,0xD32000},{0x1360000,0x1440000}})for(size_t i=a;i<b;i+=2){
+                const unsigned c=rom[i]|unsigned(rom[i+1])<<8;
+                near={near[1],near[2],c<names.size()&&names[c]!=kSign?names[c]:u' '};
+                const bool other=shared(char16_t(near[1]-0x60));
+                if(!other&&!shared(near[1]))continue;
+                const Text looks={near[0],char16_t(near[1]-(other?0x60:0)),near[2]};
+                ++whole[looks][Text(1,near[1])];++begun[looks.substr(0,2)][Text(1,near[1])];
+            }
+        }
+        const auto put=[&](unsigned c){
+            const char16_t q=c<names.size()?names[c]:u' ';
+            if(const Text several=apart(q);!several.empty())word+=several;
+            else if(letter(q)&&!digit(q))word+=q;
+            else end(q);
+        };
+        if(!isJapanese(rom)){
+        // The script has a byte for a letter; from 0xEF on they steer, and 0xF1 has a value.
+        for(size_t i=kScript;i<kScriptEnd;i++){
+            const unsigned c=rom[i];
+            if(c<0xEF){put(c);continue;}
+            end(u' ');
+            i+=c==0xF1?3:c<0xFF?1:0;
+        }
+        // Names, things and what is said of them have two.
+        for(const auto& [a,b]:{std::array<size_t,2>{0xCFA000,0xD14000},{0xD1EE78,0xD25000}})for(size_t i=a;i<b;i+=2)put(rom[i]|unsigned(rom[i+1])<<8);
+        end(u' ');
+        }
+        auto out=std::make_shared<Spelling>();
+        for(const auto& [from,to]:{std::pair{&whole,&out->whole},{&begun,&out->begun}})for(const auto& [looks,ways]:*from)
+            (*to)[looks]=std::max_element(ways.begin(),ways.end(),[&](const auto& a,const auto& b){
+                const auto slip=[](const Text& t){for(size_t i=1;i<t.size();i++)if(t[i]=='I'&&((t[i-1]>='a'&&t[i-1]<='z')||t[i-1]>=0xDF))return 0;return 1;};
+                return std::tuple(slip(a.first),a.second,a.first)<std::tuple(slip(b.first),b.second,b.first);})->first;
+        return is=out;
     }
     // Every letter by the number the game's texts have for it, in Unicode; kSign: one without a name.
     static Text numbered(const uint8_t* rom){
@@ -285,6 +363,10 @@ struct Sheet {
             russian|=is==0x416;
             all+=is;
         }
+        // Inside a word it is no beta.
+        int within=0;
+        for(size_t i=kScript+1;i+1<kScriptEnd;i++)within+=rom[i]==95&&rom[i-1]>64&&rom[i-1]<91&&rom[i+1]>64&&rom[i+1]<91;
+        if(within>50)all[95]=0xDF;
         if(russian)for(size_t n=95;n<all.size();n++)for(const auto& q:glyph::likes)if(all[n]==q.latin){all[n]=q.cyrillic;break;}
         return all;
     }
@@ -315,8 +397,38 @@ struct Sheet {
         dead[size_t(x)]=1;
         return false;
     }
-    // A small l and a capital I are the same stroke; what stands around it tells.
-    static void spell(Text& s){
+    // A small l and a capital I are the same stroke: the cartridge has nearly all words, and in the rest what
+    // stands around it tells.
+    static void spell(const Font& font,Text& s){
+        if(!font.russian)guess(s);
+        if(font.words)for(size_t i=0,e;i<s.size();i=e+1){
+            for(e=i;e<s.size()&&letter(s[e])&&!digit(s[e]);)e++;
+            Text looks=s.substr(i,e-i);
+            std::replace(looks.begin(),looks.end(),u'l',u'I');
+            if(looks.find(u'I')==looks.npos)continue;
+            size_t b=i;
+            while(b&&s[b-1]==u' ')b--;
+            auto q=b&&opens(s[b-1])?font.words->whole.find(u"."+looks):font.words->whole.end();
+            if(q!=font.words->whole.end());
+            else if(e-i<3)q=font.words->whole.find(beside(looks,i?s[i-1]:u' ',e<s.size()?s[e]:u' '));
+            else q=font.words->whole.find(looks);
+            if(q==font.words->whole.end()&&(q=font.words->begun.find(looks),q==font.words->begun.end()||e<s.size()))continue;
+            s.replace(i,e-i,q->second);
+        }
+        // Who stutters begins the same word again.
+        for(size_t i=s.size();i-->0;)if((s[i]=='I'||s[i]=='l')&&i+2<s.size()&&s[i+1]=='-'&&(!i||!letter(s[i-1])))s[i]=s[i+2]=='l'?'l':s[i+2]=='I'||s[i+2]=='i'?'I':s[i];
+    }
+    // Three letters are the same in both Japanese alphabets: what stands beside them tells.
+    static bool shared(char16_t c){return c==0x3078||c==0x3079||c==0x307a;}
+    static void kana(const Font& font,Text& s){
+        if(font.words)for(size_t i=0;i<s.size();i++)if(shared(s[i])){
+            const Text beside={i?s[i-1]:u' ',s[i],i+1<s.size()?s[i+1]:u' '};
+            auto q=font.words->whole.find(beside);
+            if(q==font.words->whole.end())q=font.words->begun.find(beside.substr(0,2));
+            if(q!=font.words->whole.end()&&q!=font.words->begun.end())s[i]=q->second[0];
+        }
+    }
+    static void guess(Text& s){
         const auto small=[](char16_t c){return (c>='a'&&c<='z')||(c>=0xDF&&c<0x100)||c==0x153;};
         const auto big=[](char16_t c){return (c>='A'&&c<='Z')||(c>=0xC0&&c<0xDF)||c==0x152;};
         for(size_t i=0;i<s.size();i++)if(s[i]=='I'){
@@ -363,7 +475,7 @@ struct Sheet {
             runs.back().words+=c,runs.back().spots.push_back(x-runs.back().x-(font.cell?s[i].l->left:0));
             runs.back().wide=x+s[i].l->wide-runs.back().x;
         }
-        for(auto& r:runs){if(font.russian)alphabet(r.words);else if(!font.cell)spell(r.words);}
+        for(auto& r:runs){if(font.russian)alphabet(r.words);if(font.cell)kana(font,r.words);else spell(font,r.words);}
         return true;
     }
 
@@ -400,7 +512,7 @@ struct Sheet {
             runs.back().words+=all[i].letter->c;runs.back().spots.push_back(all[i].x-runs.back().x);
             runs.back().wide=ends[i]-runs.back().x;
         }
-        for(auto& r:runs)if(font.russian)alphabet(r.words);else spell(r.words);
+        for(auto& r:runs){if(font.russian)alphabet(r.words);spell(font,r.words);}
         return low;
     }
 
@@ -459,6 +571,7 @@ struct Sheet {
     // In the panel at the foot of the screen, or, without one, anywhere on it.
     std::vector<Line> speech(const FieldFrame& f,bool panel=true)const{
         std::vector<Line> out;
+        if(!look::clean())return out;              // they stay in their own pixels
         if(f.talk.size()!=size_t(H)||f.video.n<0x18000)return out;
         std::vector<uint8_t> told(W*H);
         for(int y=panel?104:0;y<H;y++){
@@ -513,7 +626,7 @@ struct Sheet {
         }
         return out;
     }
-    // text: the picture from line 111 on.
+    // text: the picture from line 111 on. Without words where it is to stay in its own pixels.
     std::optional<Line> name(const FieldFrame& f,const Image& text)const{
         std::vector<unsigned> column(W+16);
         Line l{{},-1,0,0,{},{}};
@@ -529,6 +642,7 @@ struct Sheet {
                 if(x+u<W)l.pixels.push_back((y+v)*W+x+u);
             }
         }
+        if(l.y>=0&&!look::clean())return l;
         std::vector<Run> runs;
         if(l.y<0||!read(small,column,runs)||runs.size()!=1)return std::nullopt;
         l.run=std::move(runs[0]);
@@ -594,7 +708,7 @@ struct Sheet {
         now.insert(now.end(),figures.begin(),figures.end());
         now.insert(now.end(),reinterpret_cast<const uint8_t*>(&lines),reinterpret_cast<const uint8_t*>(&lines)+sizeof lines);
         if(only)now.insert(now.end(),only->begin(),only->end());
-        now.push_back(uint8_t(scale));now.insert(now.end(),bare.begin(),bare.end());
+        now.push_back(uint8_t(scale));now.push_back(look::clean());now.insert(now.end(),bare.begin(),bare.end());
         const bool same=now==before;
         if(same&&(!good||hand==pointed))return good;
         before.swap(now);pointed=hand;
@@ -793,7 +907,8 @@ struct Sheet {
         // Words in it, each color by itself. They fill two rows of the map from its first line on.
         std::vector<uint8_t> told(W*H);
         std::vector<std::tuple<Run,int,Color>> words;
-        for(int y=-15;y<H;y++){                // a line may have left at the top but for its foot
+        const bool clean=look::clean();
+        for(int y=-15;y<H&&clean;y++){         // a line may have left at the top but for its foot
             const auto& lie=scroll[size_t(std::max(0,y))];
             const int from=y+lie.v[n],side=lie.h[n];
             if(from&7)continue;
@@ -815,7 +930,7 @@ struct Sheet {
             }
         }
         // Lines of a list may begin on any row.
-        for(int y=0;y<H-8;y++){
+        for(int y=0;y<H-8&&clean;y++){
             const auto free=[&](int x,int v)->uint8_t{return y+v<H&&!told[(y+v)*W+x]?art[(y+v)*W+x]:0;};
             std::vector<uint8_t> inks;
             for(int x=0;x<W&&inks.size()<9;x++)if(const uint8_t q=free(x,0);q&&std::find(inks.begin(),inks.end(),q)==inks.end())inks.push_back(q);
@@ -846,7 +961,7 @@ struct Sheet {
             }
         }
         struct After {std::function<void()> go;~After(){go();}} after{[&]{for(const auto& [r,y,c]:words)write(r,0,y,c);}};
-        if(!calm){
+        if(!calm||!clean){
             for(int y=0;y<H;y++)for(int x=0;x<W;x++)if(const int q=art[y*W+x];q&&!told[y*W+x]&&!bare[y*W+x])
                 for(int v=0;v<k;v++)std::fill_n(&px[size_t(y*k+v)*W*k+x*k],k,color(q)|0xff000000u);
             return;
@@ -961,7 +1076,8 @@ struct Sheet {
             for(int v:q.art)if(v){if(one&&v!=one)return false;one=v;}
             return true;
         };
-        if(o.h==16&&single(o)){
+        const bool clean=look::clean();
+        if(clean&&o.h==16&&single(o)){
             // Letters stand in a row of small pictures that touch or, one to a letter, overlap.
             std::vector<size_t> line{i};
             int left=o.x,right=o.x+o.w;
@@ -984,7 +1100,7 @@ struct Sheet {
             }
         }
         done[i]=1;
-        if(o.h==8&&badges(o,color))return;
+        if(clean&&o.h==8&&badges(o,color))return;
         for(int y=0;y<o.h;y++)for(int x=0;x<o.w;x++)if(const int q=o.art[size_t(y)*o.w+x]){
             const int X=o.x+x,Y=o.y+y;
             if(unsigned(X)>=unsigned(W)||unsigned(Y)>=unsigned(H))continue;

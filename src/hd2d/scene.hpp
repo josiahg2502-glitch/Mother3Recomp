@@ -160,11 +160,12 @@ struct Scene {
         for(int y=named?0:13;y<49;y++)for(int x=0;x<(y<13?tabW:240);x++)text.pixel[y*240+x]=y<13&&!tabbed[y*240+x]?0xff201829u:screen.get(x,y+111);
         // The words are set anew; what is no letter stays as it is.
         std::vector<Sheet::Line> words=sheet.speech(host);
-        if(const auto name=named?sheet.name(host,text):std::nullopt)words.push_back(*name);
+        const auto name=named?sheet.name(host,text):std::nullopt;
+        if(name&&look::clean())words.push_back(*name);
         for(const auto& w:words)for(const int i:w.pixels)if(i>=111*240)if(Color& c=text.pixel[i-111*240];c)c=w.paper?w.paper:0xff000000u;
         // Small arrows ask for a button or point at an answer.
         std::vector<uint8_t> arrow(240*49);
-        for(int i=0;i<128;i++){
+        for(int i=0;i<128&&look::clean();i++){
             const unsigned a=host.objects.u16(8*size_t(i)),b=host.objects.u16(8*size_t(i)+2),c=host.objects.u16(8*size_t(i)+4);
             const int x0=int(b&511),y0=int(a&255)-111;
             if(a>>8&3||a>>14||b>>14||y0<13||y0>45||(c>>10&3)||c>>12!=12||x0>240)continue;
@@ -182,6 +183,8 @@ struct Scene {
         fineText.update(text);
         for(int y=named?0:13*k;y<49*k;y++)for(int x=0;x<(y<13*k?tabW*k:240*k);x++)
             if(const Color c=y<13*k||arrow[y/k*240+x/k]?(y<13*k?0:0xff000000u):fineText.at(x,y,k))frame.put(panelX+x,panelY-13*k+y,c);
+        if(name&&!look::clean())for(const int i:name->pixels)if(const int y=i/240-111;unsigned(y)<13)
+            for(int v=0;v<k;v++)for(int u=0;u<k;u++)frame.put(panelX+i%240*k+u,panelY+(y-13)*k+v,text.pixel[i-111*240]|0xff000000u);
         // Rounded where its pixels make steps.
         int l=240,r=-1,t=49,b=-1;
         for(int i=0;i<240*49;i++)if(arrow[i])l=std::min(l,i%240),r=std::max(r,i%240),t=std::min(t,i/240),b=std::max(b,i/240);
@@ -931,12 +934,12 @@ struct Scene {
     float wet=0;
     float damp=0;bool dampNight=false;int dampTime=0;  // how wet the ground still is
     bool airy=true;                     // puddles, fog and dust in the light
-    float puddled()const{return airy&&!stage.room&&!stage.illustrated&&rain::falls(stage.id)?damp:0.f;}
+    float puddled()const{return airy&&look::style()!=look::original&&!stage.room&&!stage.illustrated&&rain::falls(stage.id)?damp:0.f;}
     // Low fog, thinner where the game has a veil of its own.
     float misty()const{
         if(!airy||stage.room||stage.illustrated)return 0;
         const auto m=staging::mist(stage.id);
-        return (m.day+(m.night-m.day)*std::clamp(gloom,0.f,1.f))*(haze.on?.4f:1.f)*(1-tint.flat);
+        return (m.day+(m.night-m.day)*std::clamp(gloom,0.f,1.f))*(haze.on?.4f:1.f)*(1-tint.flat)*(look::own()?look::ease()*.6f:1.f);
     }
     struct Soaked {int id=-1;float at=0;} soaked;
     void soak(){
@@ -973,7 +976,7 @@ struct Scene {
             life::wade(world,stage,a.left+a.art.w*.5f+a.dx,a.foot-1.f+a.dy,a.art.w*.4f,a.vx||a.vy,now);
     }
     void drawLife(float time){
-        if(!lively||stage.room||(stage.relief.w&&stage.id!=21)||stage.illustrated||sideOn(stage.id))return;
+        if(!lively||look::style()==look::original||stage.room||(stage.relief.w&&stage.id!=21)||stage.illustrated||sideOn(stage.id))return;
         if(world.id!=stage.id||world.key!=stage.key||now<world.seen)world.settle(stage);
         if(now>world.seen)for(const auto& a:actors)
             if(!a.noShadow&&a.art.h>=14&&a.art.h<=44&&a.art.w<=34&&airborne(a)<1)
@@ -1012,7 +1015,7 @@ struct Scene {
     // Specks of dust where the sun falls in through a window.
     void drawDust(float time){
         const auto& lit=stage.look.light;
-        if(!airy||!stage.room||sunshine<.2f||gloom>.3f||lit.size()<size_t(4)*stage.original.w*stage.original.h)return;
+        if(!airy||look::style()==look::original||!stage.room||sunshine<.2f||gloom>.3f||lit.size()<size_t(4)*stage.original.w*stage.original.h)return;
         const float halfW=width*.5f/zoom,halfH=height*.5f/zoom;const int u=std::max(1,int(std::lround(zoom/2)));
         for(const auto& b:rooms3d::kWindows){
             if(b.id!=stage.id)continue;

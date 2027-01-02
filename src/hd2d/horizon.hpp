@@ -3,6 +3,7 @@
 // lake. The cartridge fills these places with one flat color. Its color picks the
 // palette here; the layers are drawn once in small crisp pixels (two per pixel of
 // the 540-line picture) and the graphics card slides them against each other.
+#include "look.hpp"
 #include "ridge.hpp"
 #include "parallel.hpp"
 #include <array>
@@ -23,7 +24,7 @@ struct View{
     std::array<Color,9> flat{}; // cartridge colors that stand for distance
     Color dusk=0;               // light on the far land, if not daylight
 };
-inline View find(int id){
+inline View known(int id){
     constexpr Color blue=0xff1d72d2,pale=0xffa9e4f4;
     switch(id){
     case 14: return {alps,132,blue,pale,{}};
@@ -61,6 +62,12 @@ inline bool ridges(int id){return id>=187&&id<=189;}
 // And in the canyon the rock in front slides down, while the ledge behind it, where Claus lies, stays.
 inline bool ledge(int id){return id==342;}
 inline bool adrift(int id){return id==49||ridges(id)||ledge(id)||id==429||id==441;}
+
+// In the original look a map keeps the sky and the hills that are painted on it. Two maps have nothing there.
+inline View find(int id){
+    const View v=known(id);
+    return look::style()==look::original&&v.flat[0]&&!adrift(id)?View{}:v;
+}
 
 // Opens the map where it only shows distance. Small patches of the same colors
 // belong to real things (cloud rims, windows) and stay.
@@ -148,7 +155,8 @@ struct Bake{
     Color mix(Color a,Color b,float t)const{return ridge::blend(a,b,t);}
 
     // A cumulus: many lit puffs, the far ones first, on a flat torn base.
-    void cumulus(Row r,int cx,int base,int wide,int high,int seed,const std::array<Color,7>& t){
+    // `turn` rows further on lies the one it repeats, grain and all.
+    void cumulus(Row r,int cx,int base,int wide,int high,int seed,const std::array<Color,7>& t,int turn=0){
         struct Puff{float x,y,r;};std::vector<Puff> puffs;
         const int n=26+wide/3;
         for(int i=0;i<n;i++){
@@ -171,15 +179,15 @@ struct Bake{
             const int R=int(p.r+3);
             for(int y=int(p.y)-R;y<=int(p.y)+R;y++)for(int x=int(p.x)-R;x<=int(p.x)+R;x++){
                 const float dx=(x-p.x)/p.r,dy=(y-p.y)/p.r,d=dx*dx+dy*dy;
-                if(d>.80f+.34f*wave(x*.34f+900,y*.34f+50,350)||y>base+int(3*wave(x*.09f,seed,92)))continue;
+                if(d>.80f+.34f*wave(x*.34f+900,(y+turn)*.34f+50,350)||y>base+int(3*wave(x*.09f,seed,92)))continue;
                 const float up=std::clamp((base-y)/float(high),0.f,1.f);
-                const float lit=.40f-.34f*dx-.50f*dy+.46f*(up-.40f)+.26f*(wave(x*.25f+500,y*.25f,256)-.5f);
+                const float lit=.40f-.34f*dx-.50f*dy+.46f*(up-.40f)+.26f*(wave(x*.25f+500,(y+turn)*.25f,256)-.5f);
                 put(x,y,r,tone(t,lit,x,y));
             }
         }
         // Torn wisps trail along the base.
         for(int y=base-3;y<base+6;y++)for(int x=cx-wide*3/5;x<cx+wide*3/5;x++)
-            if(cloudy((x+4096)*.035f,y*.33f+seed,180)>.60f+.02f*std::abs(y-base)+.3f*std::pow(std::abs(x-cx)/(wide*.6f),3.f))put(x,y,r,t[2+((x+y)&1&(y>base))]);
+            if(cloudy((x+4096)*.035f,(y+turn)*.33f+seed,180)>.60f+.02f*std::abs(y-base)+.3f*std::pow(std::abs(x-cx)/(wide*.6f),3.f))put(x,y,r,t[2+((x+y)&1&(y>base))]);
     }
     void sky(){
         const Color white=mix(0xffffffff,v.low,v.dusk?.35f:.04f),shade=v.dusk?mix(v.top,v.low,.35f):mix(mix(v.top,v.low,.55f),0xff9a9ed0,.22f);
@@ -212,7 +220,7 @@ struct Bake{
             const float drift=wave(x*7.f/W+(y/92.f),float((y/46)%10)*.9f,7);
             if(drift<.47f)continue;
             const float full=std::min(1.f,(drift-.40f)*3.2f);
-            cumulus(valley,x,line,int((70+150*rnd(i,y+3))*full),int((13+25*rnd(i,y+5))*full),500+y*10+i,t);
+            cumulus(valley,x,line,int((70+150*rnd(i,y+3))*full),int((13+25*rnd(i,y+5))*full),500+y*10+i,t,y-line);
         }
     }
     void mountains(){
@@ -334,7 +342,7 @@ vec2 at;                                                  // screen pixel, top f
 // Whole picture pixels, but moved by single screen pixels: crisp and still smooth.
 vec4 L(ivec2 row,vec2 off){ ivec2 p=ivec2(floor((at-floor(off*uPix+.5))/uPix)); if(p.y<0||p.y>=row.y) return vec4(0); return texelFetch(uArt,ivec2(p.x&1023,row.x+p.y),0); }
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-float noise2(vec2 p){ vec2 i=floor(p),f=fract(p); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
+float ripples(vec2 p){ vec2 i=floor(p),f=fract(p); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
 void main(){
     at=floor(vec2(vUV.x,1.-vUV.y)*uSize); vec2 g=floor(at/uPix); float tall=uSize.y/uPix, pan=uCam.x;
     float bay=(mod(g.x,2.)*2.+mod(g.y+g.x,2.))/4.-.375;
@@ -342,15 +350,15 @@ void main(){
     vec3 c; float h=uHorizon;
     if(uKind==1){                                         // above the clouds: banks below banks
         float q=clamp(g.y/tall,0.,1.); q=floor(q*22.+bay)/22.; c=mix(uTop,uLow,q);
-        vec2 far=floor(vec2(g.x-uTime*.8+pan*.04,g.y+uCam.y*.04)); float fy=mod(far.y,460.);
-        vec4 deck=texelFetch(uArt,ivec2(int(far.x)&1023,730+int(fy)),0); c=mix(c,mix(deck.rgb,mix(uTop,uLow,q),.42),deck.a);
+        vec2 far=floor(vec2(g.x-uTime*.8+pan*.04,g.y+uCam.y*.04)); int fy=(int(far.y)+460*64)%460;
+        vec4 deck=texelFetch(uArt,ivec2(int(far.x)&1023,730+fy),0); c=mix(c,mix(deck.rgb,mix(uTop,uLow,q),.42),deck.a);
         // Loose clouds at three depths above it. Lower ones are smaller, paler and slower.
         for(int d=0;d<3;d++){
             vec2 size=d<1?vec2(190,96):d<2?vec2(270,150):vec2(520,300), move=vec2(uTime*(1.+.9*float(d))-pan*(.05+.07*float(d)),-uCam.y*(.05+.07*float(d)));
             move=floor(move*uPix+.5)/uPix; vec2 p=(at-floor(move*uPix+.5))/uPix; vec2 home=floor(p/size);
             for(int j=-1;j<2;j++)for(int i=-1;i<2;i++){
                 vec2 id=home+vec2(i,j); float a=hash(id+float(d)*17.3),b=hash(id.yx*1.7+float(d)*5.1),e=hash(id+31.7);
-                if(a<.30+.3*step(.5,noise2(id*.37+float(d)*9.))) continue;
+                if(a<.30+.3*step(.5,ripples(id*.37+float(d)*9.))) continue;
                 vec2 f=floor(p-(id+vec2(b,e)*.62)*size); if(e>.5) f.x=(d<2?127.:255.)-f.x;
                 float s=floor(fract(a*13.7)*(d<2?8.:4.)); vec2 box=d<2?vec2(128,90):vec2(256,210);
                 if(f.x<0.||f.y<0.||f.x>=box.x||f.y>=box.y) continue;

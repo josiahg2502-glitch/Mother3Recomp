@@ -388,8 +388,8 @@ struct Pads {
 enum class Page { Main, Settings, Controls, Mods, Account, Updates };
 const char* const kItems[] = {"Play", "Settings", "Controls", "Mods", "Account", "Bonus", "Quit"};
 constexpr int kItemCount = 7, kBonusItem = 5;
-constexpr int kSettingRows = 14;  // Language, 11 options, Import a save, Change game files
-constexpr int kLanguageSetting = 13;
+constexpr int kSettingRows = 15;  // Language, 12 options, Import a save, Change game files
+constexpr int kLanguageSetting = 13, kLookSetting = 14;  // the art style, for the HD view
 constexpr int kControlRows = m3settings::kButtonCount + 3;  // GBA + rewind + fast-forward + reset
 constexpr int kControlPitch = 9;
 
@@ -539,6 +539,7 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
         m3mods::classify(dir, rom.bytes(), mods);
         mods_scroll = 0;
     };
+    m3extras::set(m3extras::kLook, st.extras[m3extras::kLook]);
     if (page == Page::Mods) open_mods();
     auto leave_page = [&] {
         if (page == Page::Mods) m3mods::save_enabled(dir, mods);
@@ -557,8 +558,8 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
     // Keep the last two file actions accessible while hiding Stretch for HD.
     // With the HD view, picture and sound are the remaster's own: no Field view,
     // Audio or Stretch rows.
-    auto setting_index = [&](int row) { const int i = row - 1; return !row ? kLanguageSetting : st.hd2d ? (i < 7 ? i : i == 7 ? 8 : i + 3) : i; };
-    auto setting_rows = [&] { return st.hd2d ? kSettingRows - 3 : kSettingRows; };
+    auto setting_index = [&](int row) { const int i = row - 1; return !row ? kLanguageSetting : st.hd2d ? (!i ? kLookSetting : i < 8 ? i - 1 : i == 8 ? 8 : i + 2) : i; };
+    auto setting_rows = [&] { return st.hd2d ? kSettingRows - 3 : kSettingRows - 1; };
     // Bottom-of-page help in the labels of whatever the player last pressed.
     auto hint = [&](const char* confirm) {
         if (using_mouse) {
@@ -591,6 +592,7 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
             case 9: return st.audio == m3settings::kAudioOriginal ? "Original"
                           : st.audio == m3settings::kAudioHqPatch ? "HQ patch (legacy)" : "Doorknob";
             case 10: return st.fill_display ? "Stretch" : "Keep ratio";
+            case kLookSetting: return m3extras::kLooks[st.extras[m3extras::kLook]];
             case kLanguageSetting: return own == m3languages::kOwn ? "As in your file" : m3languages::kAll[std::max(0, speaking())].name;
             default: return "";
         }
@@ -623,6 +625,10 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
             case 8: st.smooth = (st.smooth + 3 + delta) % 3; break;
             case 9: st.audio = (st.audio + 3 + delta) % 3; break;
             case 10: st.fill_display = !st.fill_display; break;
+            case kLookSetting:
+                st.extras[m3extras::kLook] = (st.extras[m3extras::kLook] + 3 + delta) % 3;
+                m3extras::set(m3extras::kLook, st.extras[m3extras::kLook]);
+                break;
             case kLanguageSetting:
                 if (tongues.size() < 2) break;
                 find_tongue();
@@ -975,7 +981,7 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
             const char* labels[kSettingRows] = {
                 "Window flavor", "Display", "Window size", "Scaling", "Screen colors", "Volume",
                 "Button prompts", "Field view", "Frame rate", "Audio", "Window fit",
-                "Import a save file (.sav, .srm)", "Change game files (ROM, BIOS)", "Language"};
+                "Import a save file (.sav, .srm)", "Change game files (ROM, BIOS)", "Language", "Art style"};
             for (int i = 0; i < setting_rows(); ++i) {
                 const int y = kSettingTop + i * kRowPitch;
                 const int setting = setting_index(i);

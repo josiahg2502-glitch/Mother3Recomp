@@ -2,6 +2,7 @@
 // Characters and foes in full color. Every pixel stays where the artist put it, hard and
 // of one size. What grows is the palette: each of a sprite's 15 colors becomes a ramp that
 // runs from warm light to rich shade, and the black outline takes on the color it encloses.
+#include "look.hpp"
 #include "rom.hpp"
 #include <algorithm>
 #include <array>
@@ -12,7 +13,7 @@
 
 namespace sprite32 {
 // How strong light and shade are beyond the plain version, to compare the two.
-inline float bold(){static const float k=[]{const char* e=std::getenv("M3_HD2D_BOLD");return e?float(std::atof(e)):1.f;}();return k;}
+inline float bold(){static const float k=[]{const char* e=std::getenv("M3_HD2D_BOLD");return e?float(std::atof(e)):1.f;}();return look::own()?0.f:k;}
 struct Hsv{float h,s,v;};
 inline Hsv hsv(Color c){
     const float r=(c>>16&255)/255.f,g=(c>>8&255)/255.f,b=(c&255)/255.f,v=std::max({r,g,b}),d=v-std::min({r,g,b});
@@ -52,7 +53,7 @@ inline Color ramp(Color base,float t){
 }
 
 // turned, if given, tells how every pixel stands to the light, in steps of ramp(); -10 where there is a line.
-inline Image shade(const Image& art,std::vector<float>* turned=nullptr){
+inline Image shade(const Image& art,std::vector<float>* turned=nullptr,bool always=false){
     const int w=art.w,h=art.h,size=w*h;
     Image out=art;
     if(turned)turned->assign(size_t(size),0.f);
@@ -61,7 +62,7 @@ inline Image shade(const Image& art,std::vector<float>* turned=nullptr){
         ++opaque;top=std::min(top,i/w);
         peak=std::max({peak,int(c>>16&255),int(c>>8&255),int(c&255)});
     }
-    if(opaque<40||peak<40)return out;
+    if(opaque<40||peak<40||(!always&&!look::modeled()))return out;
     // The outline is told by darkness, measured by the sprite's own light (nights are dim).
     std::vector<uint8_t> ink(size);
     for(int i=0;i<size;i++)if(const Color c=art.pixel[i])inked+=ink[i]=std::max({c>>16&255,c>>8&255,c&255})*255<72u*unsigned(peak);
@@ -237,6 +238,7 @@ inline Image shade(const Image& art,std::vector<float>* turned=nullptr){
         if(skin)t=std::clamp(t*.62f,-1.7f,.7f);
         else if(crown)t=std::max(t,-2.8f);
         t*=1+(skin?.12f:.34f)*bold();
+        if(look::own())t*=.5f;
         t=std::round(std::clamp(t,-3.5f,1.9f)*3)/3;
         if(turned)(*turned)[i]=t;
         out.pixel[i]=ramp(c,t);
@@ -276,7 +278,7 @@ public:
     explicit Cache(size_t limit=512):limit(limit){}
     uint64_t last=0;                   // what get() was asked for, to know it again
     const Image& get(const Image& art){
-        uint64_t key=1469598103934665603u^uint64_t(art.w)<<32;
+        uint64_t key=1469598103934665603u^uint64_t(art.w)<<32^uint64_t(look::style()*2+look::modeled())<<56;
         for(Color c:art.pixel)key=(key^c)*1099511628211u;
         if(done.size()>limit)done.clear();
         last=key;

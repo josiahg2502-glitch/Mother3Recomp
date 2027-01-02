@@ -40,7 +40,7 @@ struct FightPanels {
     static bool words(unsigned t){return t<0xfffe&&((t&255)==128||(t&255)==129);}
     void update(const FieldFrame& f,const std::vector<uint16_t>& tags,const std::vector<Color>& pixel,int scale){
         flat.assign(W*H,0);open=there=false;
-        if(f.video.n<0x18000)return;
+        if(f.video.n<0x18000||!look::clean())return;
         windows(f,tags,pixel,scale);
         cards(f,tags,pixel,scale);
         // Round corners reach a little into what stands around them, unless that is in front.

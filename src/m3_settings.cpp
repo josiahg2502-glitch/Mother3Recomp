@@ -107,6 +107,9 @@ int to_int(const std::map<std::string, std::string>& m, const char* key, int fal
 
 }  // namespace
 
+// 1080p draws four times the pixels, so older processors start at 540p.
+int usual_detail() { return std::thread::hardware_concurrency() >= 8 ? 2 : 1; }
+
 Settings defaults() {
     Settings s;
     for (int i = 0; i < kButtonCount; ++i) s.keys[i] = kDefaultKeys[i];
@@ -158,9 +161,9 @@ Settings load(const std::string& dir) {
     s.mouse_cursor = to_int(cfg, "m3_mouse_cursor", 0, 0, 2);
     s.mouse_rings = to_int(cfg, "m3_mouse_rings", 1, 0, 1) != 0;
     s.live_title = to_int(cfg, "m3_live_title", 1, 0, 1) != 0;
-    // 1080p draws four times the pixels, so older processors start at 540p.
-    s.hd_detail = to_int(cfg, "m3_hd_detail", std::thread::hardware_concurrency() >= 8 ? 2 : 1, 1, 4);
+    s.hd_detail = to_int(cfg, "m3_hd_detail", usual_detail(), 1, 4);
     if (s.hd_detail == 3) s.hd_detail = 2;
+    s.hd_auto = to_int(cfg, "m3_hd_auto", s.hd_detail <= 2, 0, 1) != 0;
     s.camera_zoom = to_int(cfg, "m3_camera_zoom", 0, 0, 2);
     s.hdr = to_int(cfg, "m3_hdr", 0, 0, 1) != 0;
     s.life = to_int(cfg, "m3_life", 1, 0, 1) != 0;
@@ -212,6 +215,7 @@ void save(const std::string& dir, const Settings& s) {
                    {"m3_mouse_rings", s.mouse_rings ? "1" : "0"},
                    {"m3_live_title", s.live_title ? "1" : "0"},
                    {"m3_hd_detail", std::to_string(s.hd_detail)},
+                   {"m3_hd_auto", s.hd_auto ? "1" : "0"},
                    {"m3_camera_zoom", std::to_string(s.camera_zoom)},
                    {"m3_skip_logos", s.skip_logos ? "1" : "0"},
                    {"m3_autosave", s.autosave ? "1" : "0"},

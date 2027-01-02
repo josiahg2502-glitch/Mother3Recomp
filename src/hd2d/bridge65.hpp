@@ -1,6 +1,7 @@
 #ifndef REMASTER_BRIDGE65_HPP
 #define REMASTER_BRIDGE65_HPP
 
+#include "look.hpp"
 #include "rom.hpp"
 
 #include <algorithm>
@@ -138,6 +139,8 @@ inline void apply(StageType& stage, const FieldData& field,
             }
         }
     }
+
+    if (look::own()) return;          // steel, road and river as they are drawn
 
     // 2. Sculpt 3D cylindrical volume on all 5 north towers, 5 south towers, 5 river piers,
     //    taut red suspension cables, vertical hangers, saddle anchors, truss rails, and canyon cliffs.

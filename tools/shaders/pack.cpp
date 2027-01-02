@@ -39,7 +39,13 @@ std::string number(const std::string& source, Slots& uniforms, Slots& passed, bo
             int slot = 0;  // the only output of a fragment shader
             if (kind == "uniform") slot = uniforms.of(name, (*n)[3].matched ? std::stoi((*n)[3]) : 1);
             else if (vertex || kind == "in") slot = passed.of(name, 1);
-            result += "layout(location=" + std::to_string(slot) + ") " + std::string((*m)[1]) + kind + " " + type + " " + std::string((*n)[0]) + "; ";
+            std::string places = "location=" + std::to_string(slot);
+            if (type.find("sampler") != std::string::npos) {
+                const int unit = gpu3d::unit(name);
+                if (unit < 0) std::exit((std::fprintf(stderr, "no texture unit for %s\n", name.c_str()), 1));
+                places += ",binding=" + std::to_string(unit);
+            }
+            result += "layout(" + places + ") " + std::string((*m)[1]) + kind + " " + type + " " + std::string((*n)[0]) + "; ";
         }
     }
     result.append(text, from);

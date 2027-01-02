@@ -19,6 +19,7 @@
 #include "m3_recap.h"
 #include "m3_rush.h"
 #include "m3_theater.h"
+#include "m3_words.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
 #include "snapshot.h"
@@ -35,6 +36,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 // What a saved game knows of the party, its goods, the foes met and the chapters, in EWRAM.
 constexpr std::size_t kPeople = 0x4110, kParty = 0x4860, kEnd = 0x508C;
+constexpr std::uint32_t kMap = 0x0200C3AC;
 constexpr std::size_t kPersonSize = 0x6C, kPeopleSize = 0x738;
 
 struct Story {
@@ -149,12 +151,13 @@ bool g_ask = false, g_early = false;  // wanted from the opening window; the log
 int g_at = 0;
 
 struct Bonus final : Page {
-    bool party = false;
+    bool party = false, playing = false;
     int refused = 0;
     void open() override {
         party = bus_read_u8(0x02000000 + kParty) != 0;
+        playing = bus_read_u16(kMap) != 0;
         refused = 0;
-        village();
+        if (!playing) village();
     }
     bool ready(int i) const { return party || !kItems[i].needs_party; }
     void frame(std::uint16_t pressed) override {
@@ -267,10 +270,105 @@ struct Bonus final : Page {
         const bool no = !ready(g_at);
         p.fit(160, 153.5f, 8.5f, 268, no && refused ? OverlayColor{255, 170, 140, 255} : OverlayColor{248, 242, 232, 255},
               no ? "This one needs a saved game. Save once, and it is open." : kItems[g_at].about, OverlayAlign::Center);
-        p.text(160, 164, 7, {176, 172, 190, 255}, no ? "B To the title" : "A Open    B To the title", OverlayAlign::Center);
+        p.text(160, 164, 7, {176, 172, 190, 255}, no ? "B To the title" : playing ? "A Open    B Back to the game" : "A Open    B To the title", OverlayAlign::Center);
         p.unveil();
     }
 } g_page;
+
+// The menu during the game. Its last choice put the console to sleep, which means nothing here: it opens
+// this page instead, under a name and a picture of its own.
+constexpr std::uint32_t kRow = 0x02027995, kRowWaits = 0x020281E1, kRowAt = 0x020281EB;
+constexpr int kSleeps = 4;
+bool g_holding = false, g_pressed = false, g_kept_back = false;
+
+// A star in place of its two Z: ten wide, eight high.
+constexpr int kStar[8] = {0b0000110000, 0b0001111000, 0b1111111111, 0b0111111110, 0b0011111100, 0b0111111110, 0b0111001110, 0b0100000010};
+constexpr bool star(int x, int y) { return unsigned(x) < 10 && unsigned(y) < 8 && kStar[y] >> (9 - x) & 1; }
+// The gray picture is unpacked anew whenever the menu opens: two tiles side by side, and others where a party
+// has no PSI yet. The star begins at a column of the first and everything up to the frame is paper.
+struct Gray { std::uint32_t tile[2]; int from, last; std::uint32_t was[16]; };
+constexpr Gray kGrays[] = {
+    {{0x12F, 0x130}, 5, 15, {0x66664777, 0x66664777, 0x66664777, 0x66664777, 0x66664777, 0x44664777, 0x46664777, 0x44664777,
+                             0x66666666, 0x66444466, 0x66646666, 0x66664666, 0x66444466, 0x66666664, 0x66666666, 0x66666664}},
+    {{0x11D, 0x145}, 0, 10, {0x66666666, 0x44466666, 0x46666666, 0x64666666, 0x44466666, 0x66664446, 0x66666466, 0x66664446,
+                             0x77774666, 0x77774664, 0x77774666, 0x77774666, 0x77774664, 0x77774666, 0x77774666, 0x77774666}},
+};
+void gray() {
+    for (const Gray& g : kGrays) {
+        const auto at = [&](int i) { return 0x06008000 + 32 * g.tile[i / 8] + 4 * std::uint32_t(i % 8); };
+        int same = 0;
+        while (same < 16 && bus_read_u32(at(same)) == g.was[same]) ++same;
+        if (same < 16) continue;
+        for (int i = 0; i < 16; ++i) {
+            std::uint32_t row = g.was[i];
+            for (int x = std::max(g.from, i / 8 * 8); x <= std::min(g.last, i / 8 * 8 + 7); ++x)
+                row = (row & ~(15u << 4 * (x % 8))) | (star(x - g.from, i % 8) ? 4u : 6u) << 4 * (x % 8);
+            bus_write_u32(at(i), row);
+        }
+    }
+}
+// The bright one is a sprite, kept as it is.
+void bright(std::uint8_t* rom) {
+    const auto at = [&](int x, int y) -> std::uint8_t& { return rom[0x1AF5B80 + 32 * (y / 8 * 4 + x / 8) + 4 * (y % 8) + x % 8 / 2]; };
+    int lines = 0, paper = 0;
+    for (int y = 7; y < 17; ++y) for (int x = 3; x < 15; ++x) {
+        const int c = at(x, y) >> 4 * (x & 1) & 15;
+        lines += c == 1, paper += c == 7;
+    }
+    if (lines != 17 || paper != 103) return;
+    for (int y = 7; y < 17; ++y) for (int x = 3; x < 15; ++x) {
+        auto& two = at(x, y);
+        two = std::uint8_t((two & (x & 1 ? 0x0F : 0xF0)) | (star(x - 4, y - 8) ? 1 : 7) << 4 * (x & 1));
+    }
+}
+// Its name. A longer one stands where the game asked whether to sleep.
+void rename(std::uint8_t* rom, const std::string& to) {
+    const auto at = [&](std::size_t a) { return unsigned(rom[a] | rom[a + 1] << 8); };
+    const auto put = [&](std::size_t a, unsigned v) { rom[a] = std::uint8_t(v), rom[a + 1] = std::uint8_t(v >> 8); };
+    const auto reads = [&](std::size_t a) {
+        std::string s;
+        for (int i = 0; i < 40 && at(a) != 0xFFFF; ++i, a += 2) s += m3words::letter(at(a));
+        return s;
+    };
+    const auto encoded = [](std::string words) {
+        std::vector<unsigned> out;
+        while (!words.empty()) {
+            unsigned n = 0;
+            const auto& all = m3words::alphabet;
+            while (n < all.size() && (all[n].empty() || words.rfind(all[n], 0))) ++n;
+            if (n >= all.size()) return std::vector<unsigned>();
+            out.push_back(n);
+            words.erase(0, all[n].size());
+        }
+        return out;
+    };
+    const auto name = encoded(to);
+    if (name.empty()) return;
+    const auto write = [&](std::size_t a) { for (const unsigned c : name) put(a, c), a += 2; put(a, 0xFFFF); };
+    if (m3words::japanese) {
+        constexpr std::size_t kWord = 0x1AFD8B0;
+        if (name.size() <= 4 && reads(kWord) == "\u30B9\u30EA\u30FC\u30D7") write(kWord);
+        return;
+    }
+    for (const std::size_t psi : {std::size_t(0xD07F32), std::size_t(0xD07F22)}) {
+        const std::size_t base = psi + 12, asks = at(psi - 14);
+        const std::string is = reads(base + at(psi));
+        if ((is != "PSI" && is != "\u041F\u0421\u0418") || at(psi - 12) < asks + 2 * name.size() + 2) continue;
+        write(base + asks);
+        put(psi + 4, unsigned(asks));
+        return;
+    }
+}
+void menu_keys(std::uint16_t keys) {
+    const bool pressed = !(keys & A), fresh = pressed && !std::exchange(g_pressed, pressed);
+    if (!pressed) g_holding = false;
+    if (shown()) return;
+    const bool ours = bus_read_u8(kRow) == 1 && bus_read_u8(kRowWaits) == 2 && bus_read_u8(kRowAt) == kSleeps;
+    if (ours && fresh) g_holding = true, show(&g_page);
+    // The game never hears of A there, or it might ask about sleeping before this is looked at.
+    if (stand_in_keys && (ours || g_holding)) stand_in_keys(g_holding ? 0x3FF : keys | A), g_kept_back = true;
+    else if (std::exchange(g_kept_back, false) && stand_in_keys) stand_in_keys(-1);
+}
 
 // The title's own menu: ours is the line after its last one.
 enum class Line { Theirs, Ours, Letting } g_line = Line::Theirs;
@@ -321,6 +419,7 @@ void start(std::filesystem::path states) {
     g_states = std::move(states);
     before_open = &lend;
 }
+void attach(std::uint8_t* rom, const std::string& name) { rename(rom, name), bright(rom); }
 void at_start() { g_ask = g_early = true; }
 void village() {
     // Where the opening window is as well.
@@ -340,6 +439,8 @@ int lent_map() { return g_lent_map; }
 
 void tick(std::uint16_t host_keys) {
     title_keys(host_keys);
+    menu_keys(host_keys);
+    if (!aside()) gray();
     if (shown()) return;
     if (g_next >= 0) {
         g_back = true;
@@ -353,6 +454,7 @@ void state_loaded(bool page_restore) {
     g_next = g_lit = -1;
     g_back = g_ask = g_early = false;
     g_line = Line::Theirs;
+    g_holding = false;
     g_fresh = g_lines = g_give = g_lent_map = 0;
 }
 void render_overlay(gbarecomp::HostOverlay* overlay) {

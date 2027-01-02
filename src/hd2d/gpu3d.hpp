@@ -3,6 +3,7 @@
 // surface, whole props and flat characters standing on it, a shadow-mapped sun,
 // lamps and a little bloom. Runs in its own hidden OpenGL 3.3 context and reads the
 // finished picture back into Scene::frame. Any failure leaves the CPU view on.
+#include "look.hpp"
 #include "scene.hpp"
 #include "horizon.hpp"
 #include "detail_cliffs.hpp"
@@ -16,8 +17,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,6 +47,7 @@ namespace gpu3d {
 
 inline const char* const kCommon=R"(#version 330 core
 uniform mat4 uView; uniform mat4 uSun; uniform vec3 uTarget; uniform vec2 uStretch;
+uniform float uTrue; uniform float uEase;   // look.hpp: the game's own colors, and how strong light and shade are
 )";
 inline const char* const kVertex=R"(
 uniform sampler2D uShape; uniform ivec4 uRect; uniform vec4 uOrigin; uniform float uGround; uniform int uMirror; uniform vec3 uEye; uniform float uPull; uniform float uLay; uniform float uTall; uniform vec2 uFlip;   // on, and the height of the ground: everything hangs head down below it, as the water shows it
@@ -48,7 +55,7 @@ uniform sampler2D uShape; uniform ivec4 uRect; uniform vec4 uOrigin; uniform flo
 // (depth, steps, how much its far corners are rounded) gives buildings a body, and uTurn faces slim things to the sun.
 uniform vec4 uFold; uniform vec3 uSlab; uniform vec2 uTurn; uniform float uTime;
 out vec3 vWorld; out vec2 vUV;
-int fold(int v,int n){ if(uMirror==0) return clamp(v,0,n-1); v=v%(2*n); if(v<0) v+=2*n; return v<n?v:2*n-1-v; }
+int fold(int v,int n){ if(uMirror==0) return clamp(v,0,n-1); v=(v+64*n)%(2*n); return v<n?v:2*n-1-v; }
 vec2 texel(ivec2 p){ ivec2 s=textureSize(uShape,0); return texelFetch(uShape,ivec2(fold(p.x,s.x),fold(p.y,s.y)),0).rg; }
 const ivec2 corner[6]=ivec2[6](ivec2(0,0),ivec2(0,1),ivec2(1,0),ivec2(1,0),ivec2(0,1),ivec2(1,1));
 void main(){
@@ -144,7 +151,7 @@ bool fromBelow(vec3 world,float own){
     }
     return below;
 }
-uniform sampler2D uPool; uniform vec4 uPooled; uniform vec2 uFlip; uniform int uRingCount; uniform vec4 uRings[24];   // the upside-down picture, its share, the size of a texel in it and of a pixel; rings: place, age, and half the width of who made it plus the strength, below 1
+uniform usampler2D uNear; uniform vec2 uNearAt; uniform sampler2D uPool; uniform vec4 uPooled; uniform vec2 uFlip; uniform int uRingCount; uniform vec4 uRings[24];   // the upside-down picture, its share, the size of a texel in it and of a pixel; rings: place, age, and half the width of who made it plus the strength, below 1
 uniform float uDamp; uniform float uFog; uniform vec3 uFogTone;   // how wet the ground still is; low fog
 uniform float uWet; uniform int uFeetCount; uniform vec4 uFeet[48];   // where characters stand, and the size of the shade below them
 float underfoot(vec2 t){ for(int i=0;i<uFeetCount;i++){ vec2 d=(t-uFeet[i].xy)/uFeet[i].zw; if(dot(d,d)<=1.) return 0.; } return 1.; }
@@ -181,11 +188,15 @@ void main(){
     vec2 uv=vUV; if(uCloths>0&&uKind<1.5&&uDepthOnly<.5) aside=stir(uKind<.5?vUV:uSpot.xy+vec2(vUV.x,vUV.y-uSpot.z),uTime);
     vec4 raw=aside==vec2(0)?paint(uv):paint(uv,aside);
     bool water=uWater>.5&&texture(uAo,vUV/uSizeOf).g>.5;
-    if(water) uv+=vec2(sin(uv.y*.55+uTime*1.7)+sin(uv.y*.21-uTime),sin(uv.x*.4+uTime*1.3))*.45;
+    // The waves move the water only: what stands at its edge keeps its outline.
+    if(water&&uTrue<.5){
+        float calm=1.; for(int k=0;k<8;k++){ float r=float(k)*.7854; calm=min(calm,texture(uAo,(vUV+1.4*vec2(cos(r),sin(r)))/uSizeOf).g); }
+        uv+=smoothstep(.5,.95,calm)*.45*vec2(sin(uv.y*.55+uTime*1.7)+sin(uv.y*.21-uTime),sin(uv.x*.4+uTime*1.3));
+    }
     vec4 c=water?paint(uv):raw;
     // The clouds of a layer that drifts by itself fill the gaps of the map.
     bool afloat=false;
-    if(uAdrift.z>.5&&uKind<.5&&c.a<.99){ vec2 n=vec2(textureSize(uClouds,0)); vec2 at=floor(vUV+uAdrift.xy); vec4 s=texelFetch(uClouds,ivec2(uAdrift.z>1.5?clamp(at,vec2(0),n-1.):mod(at,n)),0); afloat=c.a<.5; c+=(1.-c.a)*s; }
+    if(uAdrift.z>.5&&uKind<.5&&c.a<.99){ ivec2 n=textureSize(uClouds,0),at=ivec2(floor(vUV+uAdrift.xy)); vec4 s=texelFetch(uClouds,uAdrift.z>1.5?clamp(at,ivec2(0),n-1):(at+64*n)%n,0); afloat=c.a<.5; c+=(1.-c.a)*s; }
     float wide=max(length(dFdx(vUV)),length(dFdy(vUV)));
     float a=clamp((c.a-.5)/max(fwidth(c.a),1e-3)+.5,0.,1.);
     if(a<=.02) discard;
@@ -203,7 +214,7 @@ void main(){
         float lit=0.; for(int i=0;i<6;i++) lit+=sunlight(uOrigin.xyz+vec3(uFold.w*(.25+.5*float(i&1)),2.+float(i>>1)*6.,2.)); lit/=6.;
         if(lit<1.&&fromBelow(uOrigin.xyz+vec3(uFold.w*.5,2.,2.),uTier)) lit=1.;
         if(uFlip.x>.5){ if(a<.5) discard; a=.5*depthOf(); }
-        vec3 own=base*base*mix(vec3(.74,.77,.86),vec3(1),max(uFlat,lit*thingSun()));
+        vec3 own=base*base*mix(mix(vec3(.74,.77,.86),mix(vec3(1),vec3(.76,.79,.88),uEase),uTrue),vec3(1),max(uFlat,lit*thingSun()));
         oColor=vec4(mix(own,mist(own,uOrigin.xz+vec2(floor(vUV.x),0),floor(vWorld.y-uOrigin.y)),.45),a*2.); return;
     }
     vec3 dry=c.rgb/max(c.a,1e-3); dry*=dry; float gray=0.;
@@ -238,6 +249,8 @@ void main(){
         if(all>0.) base=ramp32(base,t/all*(uRoom>.5?1.:.6)*uForm*(1.-uFlat));
     }
     vec3 plain=base;
+    // The original look: the cartridge's own pixels, and nothing laid over them. It also asks the least of a weak card.
+    if(uTrue>.5&&uEase<=0.&&uFlip.x<.5){ oColor=vec4(plain*plain,a); return; }
     // The cartridge's own clouds are neither snow nor paving.
     bool cloud=afloat||(uAloft>.5&&uKind<.5&&min(c.r,min(c.g,c.b))>.76&&c.b>=c.r-.01);
     if(uKind<1.5&&(uRoom<.9||(water&&uKind<.5))&&!cloud) {
@@ -267,16 +280,18 @@ void main(){
     // Indoors the light comes from everywhere: soft shade around things, and only feet have their own.
     if(uRoom>.5) lit=uKind<.5?underfoot(mid):1.;
     // Nothing on the ground throws a shadow at the sky, a cloud or the city far below.
-    if(cloud||(uKind<.5&&abs(texelFetch(uAo,ivec2(mid)%textureSize(uAo,0),0).g-100./255.)<.01)) lit=1.;
+    if(cloud||(uKind<.5&&abs(texture(uAo,mid/uSizeOf).g-100./255.)<.01)) lit=1.;
+    if(uEase<=0.) lit=1.;
     float sky=uCloud>0.?smoothstep(.42,.72,noise((vWorld.xz+vec2(uTime*7.,uTime*2.5))/210.)*.65+noise((vWorld.xz+vec2(uTime*9.,0))/90.)*.35)*uCloud:0.;
     // Warm sun, cool shade, and light that lies unevenly over the land.
     float pool=uCloud>0.?.94+.10*(noise(vWorld.xz/190.+7.)*.65+noise(vWorld.xz/74.)*.35):1.;
     vec3 shadeOf=uAmbient*mix(vec3(1),vec3(.74,.80,.94),uBold), sunOf=uSunColor*mix(vec3(1),vec3(1.04,1.02,.99),uBold), nook=mix(vec3(.50,.54,.66),vec3(.30,.35,.50),uBold);
+    if(uTrue>.5){ shadeOf=uAmbient; sunOf=uSunColor; nook=mix(vec3(1),vec3(.52,.56,.68),uEase); sky*=uEase; pool=mix(1.,pool,uEase); }
     vec3 light=mix(uKind<.5||vTurf>0.?shadeOf:mix(shadeOf,sunOf,.35),sunOf,lit)*(1.-sky)*pool;
     if(vTurf>0.) light*=mix(vec3(1),mix(nook,vec3(1),texture(uAo,vec2(vWorld.x,vTurf-3.)/vec2(textureSize(uAo,0))).r),.6);
     // Rain takes the sun's shadows, but not the dark right under somebody's soles.
     if(uKind<.5&&uWet>0.) light*=mix(vec3(1),vec3(.42,.45,.60),uWet*(1.-underfoot(mid)));
-    light*=mix(vec3(.26,.25,.34),vec3(1),corner);
+    light*=mix(mix(vec3(.26,.25,.34),vec3(1),uTrue*(1.-uEase)),vec3(1),corner);
     // The open sky lights the top of a tree, a stone or a rock face, and little of it reaches the foot.
     // A building's walls are flat: only their last bit above the ground lies in its own shade.
     if(uBold>0.&&uRoom<.5&&!cloud){
@@ -299,11 +314,17 @@ void main(){
         light=(here.rgb*(255./128.)+here.a*uDay*vec3(1.,.9,.6))*mix(mix(vec3(.69,.66,.75),vec3(.52,.49,.62),uBold),vec3(1),lit);
         if(uKind>.5) light*=mix(.80,1.,smoothstep(0.,11.,uSpot.z-vUV.y));
         light=pow(max(light,0.),vec3(1.+1.1*uDeep))*uMood*(1.-.22*uDeep);   // as the scene is set
+        // The painted room is lit already: ours only leans on it, and never makes it darker as a whole.
+        if(uTrue>.5) light=mix(vec3(1),light/max(.6,dot(uMood,vec3(.33))),uEase*.7);
     }
     float panes=0.; vec3 warm=vec3(0);
     // Pools of light end in whole pixels of the art, as shadows do.
     vec3 spot=vWorld+(uKind<.5?vec3(to.x,0,to.y):vec3(to.x,-to.y,0));
-    for(int i=0;i<uLamps;i++){
+    // Which of them reach this place at all: a bit each.
+    uvec2 near=uLamps>0?texelFetch(uNear,ivec2(clamp((spot.xz-uNearAt)/32.,vec2(0),vec2(63))),0).rg:uvec2(0u);
+    for(int n=0;n<64&&(near.x|near.y)!=0u;n++){
+        bool low=near.x!=0u; uint bit=low?near.x&(~near.x+1u):near.y&(~near.y+1u); if(low) near.x^=bit; else near.y^=bit;
+        int i=(floatBitsToInt(float(bit))>>23)-(low?127:95);
         vec3 to=(uLampAt[i].xyz-spot)*vec3(1,uStretch.x,uStretch.y); float k=clamp(1.-length(to)/uLampAt[i].w,0.,1.);
         if(uLampColor[i].a<=0.){ light+=uLampColor[i].rgb*k*k*(uRoom>.5?.62+.6*uDeep:.4); if(uRoom<.5) warm+=uLampColor[i].rgb*k*k*.35; continue; }
         // A lit window: its panes shine, its bars stay. The color given is the panes' own.
@@ -388,9 +409,10 @@ void main(){ vec3 s=vec3(0); float w=0.; for(int i=-6;i<=6;i++){ float k=exp(-fl
     if(uCut>0.) c*=smoothstep(uCut,uCut*2.2,dot(c,vec3(.3,.6,.1)))*(1.-clamp(t.a-1.,0.,1.)*(1.-smoothstep(.86,.97,c.r-c.b))); s+=c*k; w+=k; } o=vec4(s/w,1); }
 )";
 inline const char* const kFinal=R"(#version 330 core
-in vec2 vUV; out vec4 o; uniform sampler2D uColor; uniform sampler2D uBloom; uniform float uGlow; uniform float uFull; uniform float uBold; uniform float uNight; uniform float uCold; uniform float uGray; uniform float uRich; uniform float uFlat; uniform sampler2D uLand; uniform sampler2D uSway; uniform float uSways;
+in vec2 vUV; out vec4 o; uniform sampler2D uColor; uniform sampler2D uBloom; uniform float uGlow; uniform float uFull; uniform float uBold; uniform float uNight; uniform float uCold; uniform float uGray; uniform float uRich; uniform float uFlat; uniform sampler2D uLand; uniform sampler2D uSway; uniform float uSways; uniform float uTrue; uniform float uEase;
 // Deeper mids, fuller color, golden lights over blue shade; silver blue at night.
 vec3 grade(vec3 c){
+    if(uTrue>.5) return clamp(c,0.,1.);
     vec3 as=c;
     c=mix(c,c*c*(3.-2.*c),mix(.26,.34,uBold)); float l=dot(c,vec3(.30,.59,.11));
     c=max(mix(vec3(l),c,mix(1.11,1.02,uNight)*uFull),0.);
@@ -406,7 +428,7 @@ void main(){
     }
     vec3 s=raw.rgb+texture(uBloom,u).rgb*uGlow;
     // The sun stands at the upper left; the picture darkens softly away from it.
-    vec2 m=vUV-.5; float fall=1.-dot(m,m)*mix(.42,.62,uNight)-.10*(m.x+m.y);
+    vec2 m=vUV-.5; float fall=1.-(dot(m,m)*mix(.42,.62,uNight)+.10*(m.x+m.y))*mix(1.,.3*uEase,uTrue);
     float who=clamp(raw.a-1.,0.,1.);
     // What is brighter than white goes into the alpha, for an HDR display.
     float over=clamp((max(s.r,max(s.g,s.b))*fall-1.)/1.5,0.,1.)*(1.-who);
@@ -445,6 +467,15 @@ inline std::vector<Source> sources(){
         {"sky",kScreen,"#version 330 core\nin vec2 vUV;out vec4 o;uniform sampler2D uSky;void main(){vec3 c=texture(uSky,vec2(vUV.x,1.-vUV.y)).rgb;o=vec4(c*c,1);}"},
         {"rain",std::string(kCommon)+kRainVertex,kRainFragment},
     };
+}
+// The texture unit each of them reads from, the same in every picture. It is written into the prepared
+// shaders as well: without it all of them say unit 0, and not every driver heeds a correction made later.
+inline int unit(std::string_view sampler){
+    static constexpr std::pair<std::string_view,int> units[]={{"uArt",0},{"uShape",1},{"uShade",2},{"uAo",3},{"uPatch",4},{"uDepth",5},{"uCliff",6},
+        {"uRoomLight",7},{"uPlants",8},{"uDetail",9},{"uTone",10},{"uClouds",11},{"uForms",12},{"uTiers",13},{"uWho",14},{"uPool",15},{"uNear",16},
+        {"uMat",0},{"uMatter",1},{"uColor",0},{"uBloom",2},{"uLand",3},{"uSway",4},{"uBars",0},{"uSky",0}};
+    for(const auto& [name,at]:units)if(name==sampler)return at;
+    return -1;
 }
 namespace packed {
 struct Place {const char* name;int slot;};
@@ -485,6 +516,22 @@ struct Ready {
             if(!own||unsigned(u)>=unsigned(art.w)||unsigned(v)>=unsigned(art.h)||!art.get(u,v)||own!=atmosphere::grade(st.original.get(u,v),light))continue;
             if(!x||!y||x==c.art.w-1||y==c.art.h-1||!c.art.get(x-1,y)||!c.art.get(x+1,y)||!c.art.get(x,y-1)||!c.art.get(x,y+1))art.put(u,v,own);
         }
+        // Outside, where one thing stands right behind another, the ground between them has their colors,
+        // or the grass would draw a line from one to the other.
+        else{
+            std::vector<int> who(art.pixel.size(),-1);
+            auto each=[&](auto use){for(size_t n=0;n<st.scenery.size();n++){const auto& c=st.scenery[n];
+                for(int y=0;y<c.art.h;y++)for(int x=0;x<c.art.w;x++){const int u=c.left+x,v=c.top+y;
+                    if(c.art.get(x,y)&&unsigned(u)<unsigned(art.w)&&unsigned(v)<unsigned(art.h))use(int(n),x,y,size_t(v)*art.w+u);}}};
+            each([&](int n,int,int,size_t i){who[i]=n;});
+            each([&](int n,int x,int y,size_t i){
+                if(who[i]!=n||!art.pixel[i])return;
+                const auto& c=st.scenery[n];const size_t up=i-art.w,down=i+art.w;
+                for(int k=1;k<4;k++)if(!c.art.get(x-k,y)||!c.art.get(x+k,y))return;      // seen at an angle it would look out at the side
+                const bool over=!c.art.get(x,y+1)&&down<who.size()&&who[down]>=0&&who[down]!=n,under=!c.art.get(x,y-1)&&i>=size_t(art.w)&&who[up]>=0&&who[up]!=n;
+                if(over||under)art.pixel[i]=c.art.get(x,y);
+            });
+        }
         // Each entry of the palette has a color that is its alone; what a thing is, the map's own color tells.
         Image plain=st.original,adrift=st.clouds;
         if(st.tones!=st.palette){
@@ -492,7 +539,22 @@ struct Ready {
             for(int i=1;i<256;i++)if(i%16&&st.usage[i]&&st.palette[i])own[st.tones[i]]=st.palette[i];
             for(Image* art:{&plain,&adrift})for(Color& c:art->pixel)if(const auto it=own.find(c);it!=own.end())c=it->second;
         }
-        horizon::cut(art,plain,st.id);
+        {
+            // What was filled in with sky behind a tall thing opens too, or it would show there as a pale rim.
+            const Image full=art;horizon::cut(art,plain,st.id);const auto& flat=horizon::find(st.id).flat;
+            std::vector<uint8_t> under(art.pixel.size());
+            for(const auto& c:st.scenery)for(int y=0;y<c.art.h;y++)for(int x=0;x<c.art.w;x++){const int u=c.left+x,v=c.top+y;if(c.art.get(x,y)&&unsigned(u)<unsigned(art.w)&&unsigned(v)<unsigned(art.h))under[size_t(v)*art.w+u]=1;}
+            std::vector<Color> sky;std::vector<int> open;
+            for(size_t i=0;i<art.pixel.size();i++)if(full.pixel[i]&&!art.pixel[i]){
+                open.push_back(int(i));
+                if(std::find(flat.begin(),flat.end(),plain.pixel[i])!=flat.end()&&std::find(sky.begin(),sky.end(),full.pixel[i])==sky.end())sky.push_back(full.pixel[i]);
+            }
+            if(sky.size()<=16)for(size_t n=0;n<open.size();n++){
+                const int x=open[n]%art.w,y=open[n]/art.w;
+                for(auto [u,v]:{std::pair{x-1,y},{x+1,y},{x,y-1},{x,y+1}})
+                    if(unsigned(u)<unsigned(art.w)&&unsigned(v)<unsigned(art.h)&&under[size_t(v)*art.w+u]&&art.get(u,v)&&std::find(sky.begin(),sky.end(),art.get(u,v))!=sky.end()){art.pixel[size_t(v)*art.w+u]=0;open.push_back(v*art.w+u);}
+            }
+        }
         if(st.clouds.w){
             clouds=st.clouds;
             horizon::cut(clouds,adrift,st.id);
@@ -620,6 +682,9 @@ struct Loaded {
     std::unordered_map<GLuint,GLuint> patchOf;
 };
 
+// Where the programs a driver has built from text are kept, so only the first start waits for it. Empty: nowhere.
+inline std::string& keptIn(){static std::string folder;return folder;}
+
 class Renderer : Loaded {
 #define X(type,name) type name=nullptr;
     M3_GL(X)
@@ -658,6 +723,7 @@ class Renderer : Loaded {
         if(s.mooded)for(int o=0;o<3;o++){c[o]=s.mood[o][3]/255;for(int i=0;i<3;i++)c[o]+=s.mood[o][i]*mean[i];}
         return c;
     }
+    GLuint nearArt=0;                   // which lamps reach where
     static constexpr int shadowSize=4096;
 
     GLuint shader(GLenum kind,std::string text){
@@ -705,6 +771,62 @@ class Renderer : Loaded {
         for(const auto& place:pack.places)places[std::to_string(p)+place.name]=place.slot;
         return p;
     }
+    // The programs as this very driver has built them before. Another driver, or other shaders, and they are built anew.
+    using GetBinary=void(APIENTRY*)(GLuint,GLsizei,GLsizei*,GLenum*,void*);
+    using SetBinary=void(APIENTRY*)(GLuint,GLenum,const void*,GLsizei);
+    static std::uint64_t builtFor(const std::vector<Source>& text){
+        std::uint64_t h=14695981039346656037ull;
+        const auto add=[&](std::string_view s){for(const unsigned char c:s)h=(h^c)*1099511628211ull;h=(h^255)*1099511628211ull;};
+        for(const auto& t:text)add(t.vertex),add(t.fragment);
+        for(const GLenum n:{GL_VENDOR,GL_RENDERER,GL_VERSION})if(const auto* s=reinterpret_cast<const char*>(glGetString(n)))add(s);
+        return h;
+    }
+    static std::string keptFile(){return keptIn().empty()?std::string():keptIn()+"/hd_shaders.bin";}
+    bool recall(GLuint* const* all,const std::vector<Source>& text){
+        const auto set=reinterpret_cast<SetBinary>(SDL_GL_GetProcAddress("glProgramBinary"));
+        const auto file=keptFile();
+        if(!set||file.empty())return false;
+        std::ifstream in(std::filesystem::u8path(file),std::ios::binary);
+        std::uint64_t key=0;
+        if(!in.read(reinterpret_cast<char*>(&key),8)||key!=builtFor(text))return false;
+        bool good=true;
+        for(size_t i=0;i<text.size()&&good;i++){
+            std::uint32_t head[2]{};
+            good=bool(in.read(reinterpret_cast<char*>(head),8))&&head[1]>0&&head[1]<(64u<<20);
+            std::vector<char> code(good?head[1]:0);
+            good=good&&in.read(code.data(),std::streamsize(code.size()));
+            if(!good)break;
+            const GLuint p=*all[i]=CreateProgram();GLint ok=0;
+            set(p,head[0],code.data(),GLsizei(code.size()));GetProgramiv(p,GL_LINK_STATUS,&ok);
+            good=ok!=0;
+        }
+        while(glGetError()!=GL_NO_ERROR)good=false;
+        return good;
+    }
+    void keep(GLuint* const* all,const std::vector<Source>& text){
+        const auto get=reinterpret_cast<GetBinary>(SDL_GL_GetProcAddress("glGetProgramBinary"));
+        const auto file=keptFile();
+        if(!get||file.empty()||failed)return;
+        std::string bytes;
+        const auto add=[&](const void* p,size_t n){bytes.append(static_cast<const char*>(p),n);};
+        const auto key=builtFor(text);add(&key,8);
+        for(size_t i=0;i<text.size();i++){
+            GLint size=0;GetProgramiv(*all[i],0x8741,&size);          // GL_PROGRAM_BINARY_LENGTH
+            std::vector<char> code(size_t(std::max(size,0)));GLenum format=0;GLsizei got=0;
+            if(size>0)get(*all[i],size,&got,&format,code.data());
+            if(got<=0){while(glGetError()!=GL_NO_ERROR);return;}
+            const std::uint32_t head[2]={format,std::uint32_t(got)};add(head,8);add(code.data(),size_t(got));
+        }
+        std::error_code none;std::filesystem::create_directories(std::filesystem::u8path(keptIn()),none);
+        std::ofstream(std::filesystem::u8path(file),std::ios::binary).write(bytes.data(),std::streamsize(bytes.size()));
+    }
+    // AMD's driver has drawn the prepared shaders wrong (stripes for ground, seven pictures a second). It gets the text.
+    static bool takesPack(){
+        if(std::getenv("M3_HD2D_GLSL"))return false;
+        const auto* s=reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+        const std::string vendor=s?s:"";
+        return vendor.find("ATI")==std::string::npos&&vendor.find("AMD")==std::string::npos;
+    }
     void programs(bool usePack){
         GLuint* all[]={&field,&enlarger,&grain,&bake,&blur,&final,&farSky,&sky,&rainfall};
         places.clear();asked.clear();fromPack=false;
@@ -718,11 +840,15 @@ class Renderer : Loaded {
         }
         if(!fromPack){
             places.clear();asked.clear();const auto text=sources();
-            for(size_t i=0;i<text.size();i++)*all[i]=program(text[i].vertex,text[i].fragment);
-        }
-        std::fprintf(stderr,"[mother3:3d] shaders %s\n",fromPack?"prepared by the build":"compiled from text");
+            const bool kept=recall(all,text);
+            if(!kept){for(size_t i=0;i<text.size();i++)*all[i]=program(text[i].vertex,text[i].fragment);keep(all,text);}
+            std::fprintf(stderr,"[mother3:3d] shaders %s\n",kept?"kept from the last start":"compiled from text");
+        }else std::fprintf(stderr,"[mother3:3d] shaders prepared by the build\n");
     }
-    void bind(GLuint p,const char* n,int unit,GLuint t){ActiveTextureUnit(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,t);Uniform1i(loc(p,n),unit);}
+    void bind(GLuint p,const char* n,int at,GLuint t){
+        assert(at==unit(n));
+        ActiveTextureUnit(GL_TEXTURE0+at);glBindTexture(GL_TEXTURE_2D,t);Uniform1i(loc(p,n),at);
+    }
 
     // Test aid: what the game had to wait for.
     struct Waited {
@@ -756,7 +882,8 @@ class Renderer : Loaded {
         M3_GL(X)
 #undef X
         if(!failed){
-            programs(!std::getenv("M3_HD2D_GLSL"));
+            programs(takesPack());
+            if(failed&&!fromPack){failed=false;programs(true);}       // a driver that cannot read the text
             GenVertexArrays(1,&vao);BindVertexArray(vao);
             shadowMap=texture(GL_DEPTH_COMPONENT32F,shadowSize,shadowSize,GL_DEPTH_COMPONENT,GL_FLOAT,nullptr,GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
@@ -863,7 +990,7 @@ class Renderer : Loaded {
     }
     std::vector<Prop> moving;                          // scenery with something animated in it now, painted anew
     std::unordered_map<int,Image> changedBefore;       // and what of it
-    std::array<float,11> castKey{};std::array<float,3> castAt{};std::array<float,16> castSun{};   // what the shadow map was drawn for
+    std::array<float,12> castKey{};std::array<float,3> castAt{};std::array<float,16> castSun{};   // what the shadow map was drawn for
     const Scene* patchFor=nullptr;unsigned patchTurn=0;   // the frame it was done for
     std::array<int,6> skyKey{};const Scene* skyFor=nullptr;  // and the far view
     std::unordered_map<uint64_t,GLuint> figures;       // poses on the card, by what sprite32 knows them as
@@ -895,7 +1022,7 @@ class Renderer : Loaded {
                 roomMatter=texture(GL_R8,mapW,mapH,GL_RED,GL_UNSIGNED_BYTE,st.look.matter.data(),GL_NEAREST);
             }
         }else if(at==1){
-            if(st.room)grainAt=corner;
+            if(st.room&&!look::own())grainAt=corner;
             enlarge(groundArt,groundBig,0,0,mapW,mapH,false);
         }else if(at==2){
             glBindTexture(GL_TEXTURE_2D,groundBig);GenerateMipmap(GL_TEXTURE_2D);
@@ -942,7 +1069,7 @@ class Renderer : Loaded {
         GLuint& big=c.stamp<0?p.big:shared[c.stamp];
         if(!big){
             const float spot[2]={float(c.left),float(c.top)};
-            if(st.room)grainAt=spot;
+            if(st.room&&!look::own())grainAt=spot;
             GLuint art=artTexture(c.art);big=bigTexture(art,p.w,p.h,false);glDeleteTextures(1,&art);
             grainAt=nullptr;
             pictures.push_back(big);
@@ -1150,7 +1277,7 @@ public:
         // it holds until the camera has gone some way.
         const auto cell=s.shownRoom();
         const bool apart=s.splitRoom();
-        const std::array<float,11> sunKey{float(s.stage.id),reach,l[0],l[1],l[2],float(props.size()),apart?1.f:0.f,float(cell.x0),float(cell.y0),float(cell.x1),float(cell.y1)};
+        const std::array<float,12> sunKey{look::own()?1.f:0.f,float(s.stage.id),reach,l[0],l[1],l[2],float(props.size()),apart?1.f:0.f,float(cell.x0),float(cell.y0),float(cell.x1),float(cell.y1)};
         const bool castAnew=other||sunKey!=castKey||std::abs(tx-castAt[0])>16||std::abs(ty-castAt[1])>8||std::abs(tz-castAt[2])>16;
         if(castAnew)castKey=sunKey,castAt={tx,ty,tz},castSun=sun;
         else{
@@ -1251,14 +1378,14 @@ public:
             moving.clear();
             for(const auto& p:props)if(auto it=changed.find(p.source);it!=changed.end()){
                 const float spot[2]={p.x,p.z-p.y-p.h};
-                if(room)grainAt=spot;
+                if(room&&!look::own())grainAt=spot;
                 Prop q=p;GLuint art=artTexture(it->second);q.big=bigTexture(art,p.w,p.h,false);glDeleteTextures(1,&art);
                 moving.push_back(q);
             }
             changedBefore=std::move(changed);
             }
             const float corner[2]={0,0};
-            grainAt=room?corner:nullptr;
+            grainAt=room&&!look::own()?corner:nullptr;
             if(s.left>=0&&s.top>=0&&s.left+240<=mapW&&s.top+160<=mapH&&(box!=lastPatch||beside!=lastBeside)){
                 const auto lay=[&](int left,int top,const std::vector<Color>& art,int w=240,int h=160){
                     glBindTexture(GL_TEXTURE_2D,groundArt);
@@ -1390,11 +1517,6 @@ public:
             bind(field,"uTiers",13,groundTier);bind(field,"uWho",14,shade?0:shadowWho);Uniform1f(loc(field,"uTiered"),groundTier?1.f:0.f);Uniform1f(loc(field,"uTier"),0);
             Uniform1i(loc(field,"uMirror"),mirror);Uniform1f(loc(field,"uKind"),0);Uniform1f(loc(field,"uWater"),1.f);
             Uniform4f(loc(field,"uOrigin"),0,0,0,0);Uniform1f(loc(field,"uLay"),room?1.f:0.f);Uniform1f(loc(field,"uGround"),1);
-            if(!shade&&!flip&&who!=Who::only&&x1>x0&&y1>y0){
-                const int step=1,cols=(x1-x0)/step,lines=(y1-y0)/step;
-                Uniform4i(loc(field,"uRect"),x0,y0,cols,step);
-                glDrawArrays(GL_TRIANGLES,0,6*cols*lines);
-            }
             Uniform1i(loc(field,"uMirror"),0);Uniform1f(loc(field,"uGround"),0);Uniform1f(loc(field,"uWater"),0);
             auto one=[&](const Prop& p,float kind){
                 if(shade&&p.unshaded)return;
@@ -1405,17 +1527,18 @@ public:
                 const int footX=int(p.x+p.w*.5f),footY=int(p.z-p.y+1.f);
                 Uniform1f(loc(field,"uTier"),tier.empty()||footX<0||footY<0||footX>=mapW||footY>=mapH?0.f:float(tier[size_t(footY)*mapW+footX]));
                 Uniform4f(loc(field,"uFold"),float(p.h),p.eave,p.pitch,float(p.w));
-                const bool turned=shade&&p.round;        // it stands around its middle, not on its front
+                const bool leans=look::own();            // its outline falls from its foot, as it is drawn
+                const bool turned=shade&&p.round&&!leans;        // it stands around its middle, not on its front
                 if(turned)Uniform4f(loc(field,"uOrigin"),p.x,p.y,p.z-p.w*.25f,0);
                 // A tree is about as deep as it is wide, a building half as deep as high.
                 const bool slim=p.kind==1||p.w*1.6f<p.h||(!room&&p.h<58&&p.w<p.h*1.2f);
                 // A slender tower is open in many places: its outline falls on the ground, not a box.
-                const bool sheet=slim&&(p.kind!=2||(!room&&p.w*1.6f<p.h));
+                const bool sheet=(slim&&(p.kind!=2||(!room&&p.w*1.6f<p.h)))||(leans&&!room&&p.kind==0&&p.h<40);
                 Uniform1f(loc(field,"uClear"),p.round||(sheet&&p.kind==2)?p.w*.5f+2.f:p.kind==2?3.f:std::min(26.f,p.w*.5f)+2.f);
                 const float deep=p.kind==2?std::clamp(std::min(p.h*.45f,p.w*.6f),20.f,90.f):std::min(12.f,p.h*.4f);   // sheets half a texel apart let no light through
-                const int steps=!shade||turned||p.kind==1||(sheet&&!room)?1:p.kind==2?std::max(40,int(2*deep)):room?32:10;
+                const int steps=!shade||turned||p.kind==1||(sheet&&!room)?1:p.kind==2?std::max(40,int((deep*p.w*p.h>1e7f?1:2)*deep)):room?32:10;   // a whole texel apart in the largest house, or its shadow alone costs a frame
                 Uniform3f(loc(field,"uSlab"),deep,float(steps),shade&&!room&&p.kind==0&&p.h>=40?deep*1.6f:0.f);   // a tall rock is no box
-                if(turned||(shade&&sheet))Uniform2f(loc(field,"uTurn"),r[0],r[2]);else Uniform2f(loc(field,"uTurn"),0,0);
+                if(turned||(shade&&sheet&&!leans))Uniform2f(loc(field,"uTurn"),r[0],r[2]);else Uniform2f(loc(field,"uTurn"),0,0);
                 // Much of what is painted high indoors is a table top or a seat. A tall house must not put its whole street in the shade.
                 Uniform1f(loc(field,"uTall"),!shade||kind>1.5f?0.f:room?std::min(.58f,24.f/p.h):p.h>80?(80+(p.h-80)*.25f)/p.h:0.f);
                 DrawInstanced(GL_TRIANGLES,0,p.eave>0?12:6,steps);
@@ -1423,13 +1546,19 @@ public:
             // Props share a plane with the solid ground they were cut from.
             Uniform1f(loc(field,"uPull"),shade?0.f:5.f);
             Uniform1f(loc(field,"uLay"),room&&!shade?1.f:0.f);
-            if(who!=Who::only)for(const auto& p:props)one(p,1);
+            // What stands in front goes first and the ground last, so that hardly a pixel is lit only to be covered.
+            if(who!=Who::only){
+                std::vector<const Prop*> row;row.reserve(props.size());for(const auto& p:props)row.push_back(&p);
+                if(!shade)std::stable_sort(row.begin(),row.end(),[](const Prop* a,const Prop* b){return a->z>b->z;});
+                for(const Prop* p:row)one(*p,1);
+            }
             if(!shade&&who!=Who::only){Uniform1f(loc(field,"uPull"),6.f);for(const auto& p:moving)one(p,1);}
             Uniform1f(loc(field,"uLay"),0);Uniform1f(loc(field,"uTier"),0);
             if(plantArt&&!flip&&who!=Who::only){
                 const int from=int(std::lower_bound(plantZ.begin(),plantZ.end(),tz-up)-plantZ.begin()),to=int(std::upper_bound(plantZ.begin(),plantZ.end(),tz+down+60.f)-plantZ.begin());
                 bind(field,"uPlants",8,plantAt);bind(field,"uArt",0,plantArt);Uniform2f(loc(field,"uSizeOf"),256,float(plantH));
                 Uniform1f(loc(field,"uKind"),1);Uniform1f(loc(field,"uClear"),1);Uniform1f(loc(field,"uPull"),shade?0.f:5.f);
+                Uniform4f(loc(field,"uFold"),0,0,1,0);if(!room)Uniform4f(loc(field,"uSpot"),-9999,-9999,0,0);      // fog and wind where the blade grows, not at the last thing drawn
                 Uniform1i(loc(field,"uFirst"),from);Uniform1f(loc(field,"uCasts"),shade?1.f:0.f);
                 if(to>from)DrawInstanced(GL_TRIANGLES,0,6,to-from);
                 Uniform1i(loc(field,"uFirst"),-1);
@@ -1438,6 +1567,15 @@ public:
             if(!shade&&who!=Who::nobody)for(const auto& p:people)one(p,2);
             Uniform4f(loc(field,"uFold"),0,0,1,0);Uniform2f(loc(field,"uTurn"),0,0);Uniform3f(loc(field,"uSlab"),0,1,0);
             Uniform1f(loc(field,"uPull"),0);
+            if(!shade&&!flip&&who!=Who::only&&x1>x0&&y1>y0){
+                bind(field,"uArt",0,groundBig);Uniform2f(loc(field,"uSizeOf"),float(mapW),float(mapH));
+                Uniform1i(loc(field,"uMirror"),mirror);Uniform1f(loc(field,"uKind"),0);Uniform1f(loc(field,"uWater"),1.f);Uniform1f(loc(field,"uTier"),0);Uniform1f(loc(field,"uClear"),1);
+                Uniform4f(loc(field,"uOrigin"),0,0,0,0);Uniform1f(loc(field,"uLay"),room?1.f:0.f);Uniform1f(loc(field,"uGround"),1);
+                const int cols=x1-x0,lines=y1-y0;
+                Uniform4i(loc(field,"uRect"),x0,y0,cols,1);
+                glDrawArrays(GL_TRIANGLES,0,6*cols*lines);
+                Uniform1i(loc(field,"uMirror"),0);Uniform1f(loc(field,"uGround"),0);Uniform1f(loc(field,"uWater"),0);Uniform1f(loc(field,"uLay"),0);
+            }
         };
         // Blue changes fastest in the table, so it is the texture's x and the bytes are swapped to match.
         const bool toned=s.tint.on||s.tint.even;
@@ -1456,7 +1594,9 @@ public:
         };
         {const auto only=s.shownRoom();const bool split=s.splitRoom();Uniform4f(loc(field,"uOnly"),split?only.x0-16.f:0.f,split?only.y0-16.f:0.f,split?only.x1+16.f:0.f,split?only.y1+40.f:0.f);}
         static const char* form=std::getenv("M3_HD2D_FORM");   // how strong the shading of form32 is, to compare
-        Uniform1f(loc(field,"uForm"),form?float(std::atof(form)):1.f+.35f*sprite32::bold());Uniform1f(loc(field,"uBold"),sprite32::bold());
+        const bool own=look::own();const float ease=look::ease(),bold=own?.5f*ease:sprite32::bold();
+        Uniform1f(loc(field,"uTrue"),own?1.f:0.f);Uniform1f(loc(field,"uEase"),ease);
+        Uniform1f(loc(field,"uForm"),form?float(std::atof(form)):own?ease:1.f+.35f*bold);Uniform1f(loc(field,"uBold"),bold);
         Uniform1f(loc(field,"uPale"),memory);Uniform1f(loc(field,"uFlat"),s.tint.flat);Uniform1f(loc(field,"uGray"),s.tint.gray);Uniform1f(loc(field,"uLevel"),s.tint.level);Uniform1f(loc(field,"uDay"),s.sunshine);
         Uniform3f(loc(field,"uTarget"),tx,ty,tz);Uniform2f(loc(field,"uStretch"),stretchY,stretchZ);
         UniformMatrix4fv(loc(field,"uSun"),1,GL_FALSE,sun.data());
@@ -1514,7 +1654,13 @@ public:
         const std::array<float,3> sunny{1+.12f*gold-.20f*pale_,1+.01f*gold-.07f*pale_,1-.30f*gold+.10f*pale_},
             shady{(1-.02f*gold-.18f*pale_)*(1-.60f*s.set.deep),(1-.04f*gold-.07f*pale_)*(1-.60f*s.set.deep),(1+.04f*gold+.08f*pale_)*(1-.50f*s.set.deep)};
         auto both=[&](const char* n,std::array<float,3> day,std::array<float,3> moon){for(int i=0;i<3;i++)day[i]+=(moon[i]-day[i])*dark,day[i]+=((n[1]=='S'?under[i]:shade[i])-day[i])*s.wet,day[i]*=n[1]=='S'?sunny[i]:shady[i];Uniform3f(loc(field,n),day[0],day[1],day[2]);};
-        if(room){both("uAmbient",{.60f,.63f,.72f},{.56f,.62f,.80f});both("uSunColor",{1.02f,1.f,.95f+.06f*white},{.94f,1.f,1.08f});}
+        if(own){
+            // White light and a shade that only cools: the colors stay those of the cartridge.
+            const float e=std::min(1.f,2*ease);
+            const auto set=[&](const char* n,std::array<float,3> c,const std::array<float,3>& mood){for(int i=0;i<3;i++)c[i]*=1+(mood[i]-1)*ease;Uniform3f(loc(field,n),c[0],c[1],c[2]);};
+            set("uAmbient",{1-.42f*e,1-.36f*e,1-.20f*e},shady);set("uSunColor",{1,1,1},sunny);
+        }
+        else if(room){both("uAmbient",{.60f,.63f,.72f},{.56f,.62f,.80f});both("uSunColor",{1.02f,1.f,.95f+.06f*white},{.94f,1.f,1.08f});}
         else{both("uAmbient",{.42f,.50f,.66f},{.50f,.59f,.82f});both("uSunColor",{1.07f-.07f*cold,1.02f,.90f+.14f*cold},{.95f,1.01f,1.06f});}
         Uniform1f(loc(field,"uDeep"),s.set.deep);Uniform3f(loc(field,"uMood"),sunny[0],sunny[1],sunny[2]);
         std::vector<float> at,color;
@@ -1528,12 +1674,29 @@ public:
         Uniform1f(loc(field,"uAloft"),!snowy&&(view_.kind==horizon::open||view_.kind==horizon::sea)?1.f:0.f);
         for(const auto& e:lamps.emitters){
             float up=room?s.stage.look.up[size_t(e.y)*mapW+size_t(e.x)]:s.stage.heights.at(int(e.x),int(e.y)),z=e.y+up;
-            if(std::abs(e.x-tx)>spanLimit(s)||std::abs(z-tz)>spanLimit(s)||at.size()>=256)continue;
+            // Only what reaches into the picture, or the feet of what stands below it.
+            const float glow=e.radius*2.4f,tall=.8f*s.height/s.zoom+40+glow;
+            if(std::abs(e.x-tx)>.55f*s.width/s.zoom+30+glow||z<tz-tall||z>tz+tall+140||at.size()>=256)continue;
             const float flicker=.9f+.1f*std::sin(time*6+e.x),k=e.strength/96.f*(night?2.2f:room?2.3f:.5f)*flicker;
             for(float v:{e.x,up+3.f,z+5.f,e.radius*2.4f})at.push_back(v);
             for(float v:{lin(e.color>>16&255)*k,lin(e.color>>8&255)*k,lin(e.color&255)*k,0.f})color.push_back(v);
         }
         Uniform1i(loc(field,"uLamps"),int(at.size()/4));
+        if(!at.empty()){
+            const float x0=tx-1024,z0=tz-1024;
+            std::vector<std::array<uint32_t,2>> reaching(64*64);
+            for(size_t i=0;i<at.size()/4;i++){
+                const bool pane=color[4*i+3]>0;     // it shines onto the ground before the house as well
+                const float* e=&at[4*i];const float w=e[3]+1,deep=w/stretchZ;
+                const auto cell=[](float v){return std::clamp(int(v/32),0,63);};
+                for(int y=cell(e[2]-deep-z0),y1=cell(e[2]+(pane?std::max(deep,16+46/stretchZ):deep)-z0);y<=y1;y++)
+                    for(int x=cell(e[0]-w-x0),x1=cell(e[0]+w-x0);x<=x1;x++)reaching[y*64+x][i/32]|=1u<<(i&31);
+            }
+            if(!nearArt)nearArt=texture(GL_RG32UI,64,64,GL_RG_INTEGER,GL_UNSIGNED_INT,nullptr,GL_NEAREST);
+            bind(field,"uNear",16,nearArt);glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,64,64,GL_RG_INTEGER,GL_UNSIGNED_INT,reaching.data());
+            Uniform2f(loc(field,"uNearAt"),x0,z0);
+        }else bind(field,"uNear",16,nearArt);
         if(!at.empty()){Uniform4fv(loc(field,"uLampAt"),int(at.size()/4),at.data());Uniform4fv(loc(field,"uLampColor"),int(at.size()/4),color.data());}
         Uniform1f(loc(field,"uDamp"),s.puddled());Uniform1f(loc(field,"uFog"),s.misty());
         Uniform3f(loc(field,"uFogTone"),.66f-.36f*dark,.74f-.36f*dark,.80f-.20f*dark);
@@ -1627,7 +1790,8 @@ public:
         BindFramebuffer(GL_FRAMEBUFFER,outFbo);glViewport(0,0,W,H);UseProgram(final);
         bind(final,"uColor",0,sceneColor);bind(final,"uBloom",2,glow[1]);
         bind(final,"uLand",3,sways?landColor:0);bind(final,"uSway",4,sways?swayArt:0);Uniform1f(loc(final,"uSways"),sways?1.f:0.f);
-        Uniform1f(loc(final,"uGlow"),(night?.55f:.32f)*(1+2.f*s.set.glow));Uniform1f(loc(final,"uFull"),1+s.set.full);Uniform1f(loc(final,"uBold"),sprite32::bold());Uniform1f(loc(final,"uNight"),dark);Uniform1f(loc(final,"uCold"),white);Uniform1f(loc(final,"uFlat"),s.tint.flat);Uniform1f(loc(final,"uGray"),s.tint.gray);Uniform1f(loc(final,"uRich"),s.tint.rich);
+        Uniform1f(loc(final,"uTrue"),own?1.f:0.f);Uniform1f(loc(final,"uEase"),ease);
+        Uniform1f(loc(final,"uGlow"),(night?.55f:.32f)*(1+2.f*s.set.glow)*(own?ease:1.f));Uniform1f(loc(final,"uFull"),1+s.set.full);Uniform1f(loc(final,"uBold"),bold);Uniform1f(loc(final,"uNight"),dark);Uniform1f(loc(final,"uCold"),white);Uniform1f(loc(final,"uFlat"),s.tint.flat);Uniform1f(loc(final,"uGray"),s.tint.gray);Uniform1f(loc(final,"uRich"),s.tint.rich);
         glDrawArrays(GL_TRIANGLES,0,3);
         glPixelStorei(GL_PACK_ALIGNMENT,4);
         // Through a buffer the card fills by itself, then copied by all workers.
@@ -1684,6 +1848,5 @@ private:
         return false;
     }
     GLuint poolFbo=0,poolColor=0,poolDepth=0;
-    static float spanLimit(const Scene& s){return s.width/s.zoom+60;}
 };
 }

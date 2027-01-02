@@ -1,6 +1,7 @@
 #ifndef REMASTER_HD2D_HPP
 #define REMASTER_HD2D_HPP
 
+#include "look.hpp"
 #include "rom.hpp"
 #include "parallel.hpp"
 
@@ -822,6 +823,7 @@ inline void applyTiltShift(Image& frame, std::vector<Color>& scratch, int res) {
 // Animated sunlit/moonlit water sparkles matching the projected terrain coordinates.
 template <class SampleGroundFn>
 inline void waterSparkles(Image& frame, int light, float time, int res, SampleGroundFn isWaterAtScreen) {
+    if (look::style() == look::original) return;
     const Color glint = (light == 2) ? 0xFFCBE4FFu : (light == 1 ? 0xFFFFF0C4u : 0xFFFFFFFFu);
     const int baseA = (light == 2) ? 148 : 196;
     const int fw = frame.w / res, fh = frame.h / res;
