@@ -22,7 +22,7 @@ int main() {
     SDL_SetHint("SDL_JOYSTICK_HIDAPI", "0");
     SDL_SetHint("SDL_JOYSTICK_RAWINPUT", "0");
     SDL_SetHint("SDL_JOYSTICK_WGI", "0");
-    SDL_SetHint(SDL_HINT_DIRECTINPUT_ENABLED, "0");
+    SDL_SetHint("SDL_DIRECTINPUT_ENABLED", "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "0"); // HostWindow requests DualSense when it starts sensors.
     assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) == 0);
     int device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 16, 0);
