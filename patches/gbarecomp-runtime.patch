@@ -12,7 +12,7 @@ index 2ef9047..cf0eca1 100644
      # Reusing that target keeps SDLActivity's libSDL2.so as the single backend.
      set(GBARECOMP_SDL2_OK TRUE)
 diff --git a/platform/android/gbarecomp-app.gradle b/platform/android/gbarecomp-app.gradle
-index 0201eeb..2133a50 100644
+index 0201eeb..3b4b64d 100644
 --- a/platform/android/gbarecomp-app.gradle
 +++ b/platform/android/gbarecomp-app.gradle
 @@ -8,6 +8,7 @@
@@ -32,7 +32,26 @@ index 0201eeb..2133a50 100644
  def platformRoot = new File(engineRoot, "platform/android")
  def sdlRoot = new File(platformRoot, "third_party/SDL")
  if (!new File(sdlRoot, "CMakeLists.txt").isFile())
-@@ -104,6 +107,7 @@ android {
+@@ -89,12 +92,16 @@ if (abiOverride) {
+ 
+ android {
+     namespace g.namespace ?: g.applicationId
+-    compileSdk 35
+-    ndkVersion "27.1.12297006"
++    compileSdk 37
++    buildFeatures { resValues true }
++    // r28 and later align libraries for 16 KB pages; r27 builds do not load there.
++    ndkVersion "30.0.16248370"
+ 
+     defaultConfig {
+         applicationId g.applicationId
+         minSdk 28
++        // 36 turns on predictive back, which skips the key events SDL and the
++        // setup screens handle; move on once they use the new callbacks.
+         targetSdk 35
+         // Release scripts stamp the version (-PgbaVersionName / -PgbaVersionCode).
+         versionCode(((prop("gbaVersionCode", "GBARECOMP_VERSION_CODE") ?: g.versionCode) as String) as int)
+@@ -104,6 +111,7 @@ android {
              gbaTitle: g.title,
              gbaRomLabel: g.romLabel ?: "${g.title} ROM",
              gbaRomSha1: romShas.join(","),
@@ -40,7 +59,7 @@ index 0201eeb..2133a50 100644
              gbaRomSize: "${g.romSize}",
              gbaRomFile: g.romFile,
              gbaBiosRequired: "${g.biosRequired ?: false}",
-@@ -115,7 +119,8 @@ android {
+@@ -115,7 +123,8 @@ android {
              gbaGyro: "${g.gyro ?: false}",
          ]
  
@@ -50,7 +69,7 @@ index 0201eeb..2133a50 100644
              cmake {
                  // Generated guest shards are huge; bound concurrent compiles so
                  // a build cannot exhaust host memory (-PgbaNativeJobs=N).
-@@ -138,6 +143,7 @@ android {
+@@ -138,6 +147,7 @@ android {
                  cppFlags "-O2"
                  targets "main"
              }
@@ -58,7 +77,7 @@ index 0201eeb..2133a50 100644
          }
      }
  
-@@ -171,10 +177,12 @@ android {
+@@ -171,10 +181,12 @@ android {
          }
      }
  
@@ -75,7 +94,7 @@ index 0201eeb..2133a50 100644
          }
      }
  
-@@ -185,6 +193,7 @@ android {
+@@ -185,6 +197,7 @@ android {
                              new File(platformRoot, "java")]
              res.srcDirs = [new File(platformRoot, "res"), file("src/main/res")]
              assets.srcDirs = [stagedPayload]
@@ -83,6 +102,22 @@ index 0201eeb..2133a50 100644
          }
          debug {
              manifest.srcFile new File(platformRoot, "debug/AndroidManifest.xml")
+@@ -270,10 +283,11 @@ tasks.named("preBuild").configure { dependsOn("verifyNoPrivateAssets") }
+ // builds keep AGP's app-<buildType>.apk), so it cannot be attached to a
+ // release by mistake.
+ if (privateRomPath != null || privateBiosPath != null) {
+-    android.applicationVariants.configureEach { variant ->
+-        variant.outputs.configureEach { output ->
+-            output.outputFileName =
+-                "${g.variant}-${variant.versionName}-${variant.buildType.name}-PRIVATE-rom-included.apk"
++    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
++        variant.outputs.each { output ->
++            output.outputFileName.set(output.versionName.map {
++                "${g.variant}-${it}-${variant.buildType}-PRIVATE-rom-included.apk".toString()
++            })
+         }
+     }
+ }
 diff --git a/platform/android/java/org/gbarecomp/GbaGameActivity.java b/platform/android/java/org/gbarecomp/GbaGameActivity.java
 index 6e36782..d515b18 100644
 --- a/platform/android/java/org/gbarecomp/GbaGameActivity.java

@@ -3,7 +3,7 @@
     "url": "https://github.com/mstan/gbarecomp.git",
     "revision": "e353848ca8e82e7860469a235784a000102e7781",
     "patch": "patches/gbarecomp-runtime.patch",
-    "sha256": "2dc98f0b9ba772e434eabe9a8fcf7d7b22c773c360f503615c230fc49388b36b",
+    "sha256": "9ba8b4f83c35e35a0b57a41033cc876e6ffecfeaccaddb55b104230440a6c027",
     "submodules": {
       "external/arm-recomp-core": {
         "url": "https://github.com/mstan/arm-recomp-core.git",
