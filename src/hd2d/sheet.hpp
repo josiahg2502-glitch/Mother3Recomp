@@ -134,7 +134,7 @@ struct Sheet {
             std::array<unsigned,16> c{};
             unsigned its=0;
             for(int x=0;x<std::min(16,q.wide);x++)its|=c[size_t(x)]=q.column[size_t(x)];
-            const auto tall=[](unsigned v){return std::bit_width(v)-std::countr_zero(v);};
+            const auto tall=[](unsigned v){return int(std::bit_width(v))-std::countr_zero(v);};
             const int wider=std::abs(q.wide-(r-l)),taller=std::abs(tall(its)-tall(rows));
             if(wider<3&&taller<4&&bare(c.data(),std::min(16,q.wide))==own)take(wider+taller,q,int(std::bit_width(rows))-int(std::bit_width(its)));
         }

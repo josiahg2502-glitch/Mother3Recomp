@@ -904,22 +904,31 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
                 status.setText("Logging in…");
                 new Thread(() -> {
                     String error = null;
-                    String loggedIn = null;
+                    String[] answer = null;
                     try {
-                        String[] credentials = RaBridge.login(name, password);
-                        RaBridge.saveCredentials(getFilesDir(), credentials[0], credentials[1]);
-                        loggedIn = credentials[0];
-                    } catch (IOException | RuntimeException failure) {
+                        answer = RaBridge.login(name, password);
+                    } catch (IOException failure) {
+                        error = failure.getMessage();  // the server's own words, such as a wrong password
+                    } catch (RuntimeException failure) {
                         error = "Could not contact RetroAchievements. Check your connection and try again.";
                     }
-                    final String message = error;
-                    final String account = loggedIn;
+                    final String failed = error;
+                    final String[] credentials = answer;
                     runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
+                        // The player may have given up on a slow login.
+                        if (!dialog.isShowing() || isFinishing() || isDestroyed()) return;
+                        String message = failed;
+                        if (message == null) {
+                            try {
+                                RaBridge.saveCredentials(getFilesDir(), credentials[0], credentials[1]);
+                            } catch (IOException failure) {
+                                message = failure.getMessage();
+                            }
+                        }
                         if (message == null) {
                             dialog.dismiss();
                             refreshRetroAchievementsButton();
-                            Toast.makeText(this, "RetroAchievements: logged in as " + account,
+                            Toast.makeText(this, "RetroAchievements: logged in as " + credentials[0],
                                 Toast.LENGTH_SHORT).show();
                         } else {
                             status.setText(message);
@@ -976,6 +985,7 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
                         .setTitle("Remove mod?")
                         .setMessage(name)
                         .setPositiveButton("Remove", (dialog, which) -> {
+                            if (!beforeModChange()) return;
                             new File(modsDir(), name).delete();
                             List<String> now = enabledMods();
                             now.remove(name);
@@ -1056,8 +1066,7 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         StringBuilder text = new StringBuilder("# Mods ticked in the launcher, applied in name order.\n");
         for (String name : on) text.append(name).append('\n');
         try {
-            modsDir().mkdirs();
-            Files.write(new File(modsDir(), "enabled.txt").toPath(),
+            AppFiles.writeAtomically(new File(modsDir(), "enabled.txt"),
                 text.toString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException error) {
             android.widget.Toast.makeText(this, "Could not save mods: " + error.getMessage(),
@@ -1077,6 +1086,7 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         try {
+            if (!beforeModChange()) return;
             importMod(data.getData());
             showPage(Page.SETTINGS);
         } catch (IOException error) {
@@ -1122,6 +1132,9 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
         if (!on.contains(name)) on.add(name);  // a newly added mod starts ticked
         saveEnabledMods(on);
     }
+
+    /** A mod can change the game's code, and with it whether the suspended game still loads. */
+    private boolean beforeModChange() { return !suspendMarker().isFile() || keepSuspend(); }
 
     // A closing game writes its save at exit and could undo an import.
     private boolean keepSuspend() {
@@ -1178,6 +1191,8 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
             showSaveError("That save file is empty.");
             return;
         }
+        // Each of the two slots opens with the game's mark when it is in use.
+        final boolean known = (save[2] == 'M' && save[3] == '3') || (save[0x66] == 'M' && save[0x67] == '3');
         File target = new File(getFilesDir(), "roms/" + stem() + ".sav");
         Runnable write = () -> {
             String nowBusy = saveFileBusy();  // the confirmation may come much later
@@ -1200,16 +1215,17 @@ public final class Mother3SetupActivity extends GbaSetupActivity {
                 showSaveError(error.getMessage());
             }
         };
-        if (!target.isFile() && !suspendMarker().isFile()) {
+        if (known && !target.isFile() && !suspendMarker().isFile()) {
             write.run();
             return;
         }
         new AlertDialog.Builder(this)
-            .setTitle("Replace your save?")
-            .setMessage("The next launch will start from the imported save."
+            .setTitle(known ? "Replace your save?" : "Import this file anyway?")
+            .setMessage((known ? "" : "This does not look like a MOTHER 3 save. It may belong to another game.\n\n")
+                + "The next launch will start from the imported save."
                 + (target.isFile() ? " Your current save will be kept as " + target.getName() + ".bak." : "")
                 + (suspendMarker().isFile() ? " Your suspended game will be kept in Saves." : ""))
-            .setPositiveButton("Replace", (dialog, which) -> write.run())
+            .setPositiveButton(known ? "Replace" : "Import", (dialog, which) -> write.run())
             .setNegativeButton("Cancel", null)
             .show();
     }
