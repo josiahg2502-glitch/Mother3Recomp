@@ -3,7 +3,7 @@
     "url": "https://github.com/mstan/gbarecomp.git",
     "revision": "e353848ca8e82e7860469a235784a000102e7781",
     "patch": "patches/gbarecomp-runtime.patch",
-    "sha256": "4b9b69d4c807a8e892b8983bdab21d89fb05ebf6df8f2b30c641ca494aae607d",
+    "sha256": "2dc98f0b9ba772e434eabe9a8fcf7d7b22c773c360f503615c230fc49388b36b",
     "submodules": {
       "external/arm-recomp-core": {
         "url": "https://github.com/mstan/arm-recomp-core.git",
@@ -19,7 +19,7 @@
     "url": "https://github.com/mstan/recomp-ui.git",
     "revision": "41c88ffea852b970af8d50312620b17404e455ad",
     "patch": "patches/recomp-ui-runtime.patch",
-    "sha256": "c2976199f410ed0439ae1950e6240fc5c58f74ef5c41ebf85c4af0fcfa813f28"
+    "sha256": "ff74bdbd59c3a5833ca062e7291ea409fbeae1dace571b0b3af923c0e94a9394"
   },
   "third_party/rcheevos": {
     "url": "https://github.com/RetroAchievements/rcheevos.git",

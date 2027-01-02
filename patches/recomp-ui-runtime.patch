@@ -684,14 +684,15 @@ index faf17f8..afd64ea 100644
      ImGui::GetBackgroundDrawList()->AddRectFilled(
          ImVec2(0.0f, 0.0f), display,
 diff --git a/src/common/ips_patch.c b/src/common/ips_patch.c
-index e25cb6c..b043f37 100644
+index e25cb6c..56f3690 100644
 --- a/src/common/ips_patch.c
 +++ b/src/common/ips_patch.c
-@@ -7,6 +7,11 @@
+@@ -7,6 +7,12 @@
  #include <stdlib.h>
  #include <string.h>
  
-+// Largest output a BPS or UPS patch may declare. Patches come from players'
++// Largest output a patch may produce: the size a BPS or UPS patch declares, or
++// the end of an IPS record (an IPS32 offset reaches 4 GB). Patches come from players'
 +// files, and a damaged one could otherwise ask for gigabytes before its CRC
 +// is checked; no supported console has a ROM anywhere near this size.
 +#define ROM_PATCH_MAX_OUTPUT ((uint64_t)256u << 20)
@@ -699,7 +700,7 @@ index e25cb6c..b043f37 100644
  // Grow `*buf` (currently `*cap` bytes) so it holds at least `need` bytes,
  // doubling capacity as needed (patches are small; ROMs are a few MB at most,
  // so this never loops more than ~20 times). Returns false on OOM, in which
-@@ -30,6 +35,7 @@ IpsPatchFormat ips_detect_format(const uint8_t* patch, size_t patch_len) {
+@@ -30,6 +36,7 @@ IpsPatchFormat ips_detect_format(const uint8_t* patch, size_t patch_len) {
      if (patch_len >= 5 && memcmp(patch, "PATCH", 5) == 0) return IPS_PATCH_CLASSIC;
      if (patch_len >= 5 && memcmp(patch, "IPS32", 5) == 0) return IPS_PATCH_IPS32;
      if (memcmp(patch, "BPS1", 4) == 0) return IPS_PATCH_BPS;
@@ -707,7 +708,24 @@ index e25cb6c..b043f37 100644
      return IPS_PATCH_UNKNOWN;
  }
  
-@@ -164,6 +170,7 @@ bool bps_apply(const uint8_t* src, size_t src_len,
+@@ -82,14 +89,14 @@ bool ips_apply(const uint8_t* src, size_t src_len,
+             uint8_t val = patch[i++];
+             if (run > SIZE_MAX - off) { free(out); return false; }
+             size_t need = off + run;
+-            if (!ips_grow(&out, &cap, need)) { free(out); return false; }
++            if (need > ROM_PATCH_MAX_OUTPUT || !ips_grow(&out, &cap, need)) { free(out); return false; }
+             if (need > len) { memset(out + len, 0, need - len); len = need; }
+             memset(out + off, val, run);
+         } else {
+             if (i + rec_len > patch_len) { free(out); return false; }
+             if (rec_len > SIZE_MAX - off) { free(out); return false; }
+             size_t need = off + rec_len;
+-            if (!ips_grow(&out, &cap, need)) { free(out); return false; }
++            if (need > ROM_PATCH_MAX_OUTPUT || !ips_grow(&out, &cap, need)) { free(out); return false; }
+             if (need > len) { memset(out + len, 0, need - len); len = need; }
+             memcpy(out + off, patch + i, rec_len);
+             i += rec_len;
+@@ -164,6 +171,7 @@ bool bps_apply(const uint8_t* src, size_t src_len,
          !bps_read_number(patch, command_end, &cursor, &target_size) ||
          !bps_read_number(patch, command_end, &cursor, &metadata_size) ||
          source_size != src_len || target_size > SIZE_MAX ||
@@ -715,7 +733,7 @@ index e25cb6c..b043f37 100644
          metadata_size > command_end - cursor)
          return false;
      cursor += (size_t)metadata_size;
-@@ -241,11 +248,62 @@ bool bps_apply(const uint8_t* src, size_t src_len,
+@@ -241,11 +249,62 @@ bool bps_apply(const uint8_t* src, size_t src_len,
      return true;
  }
  
