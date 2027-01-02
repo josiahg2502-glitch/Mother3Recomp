@@ -8356,7 +8356,7 @@ index 275663f..0a4738d 100644
          "pc=0x%08X is forbidden; use verified AOT coverage.\n",path,pc);
      runtime_trace_dump_recent(96);
 diff --git a/src/runtime/runtime_bus_bridge.cpp b/src/runtime/runtime_bus_bridge.cpp
-index 796c846..d03ba49 100644
+index 796c846..8dd12b6 100644
 --- a/src/runtime/runtime_bus_bridge.cpp
 +++ b/src/runtime/runtime_bus_bridge.cpp
 @@ -69,6 +69,8 @@ extern "C" unsigned long long g_prof_scanline_count = 0;
@@ -8376,7 +8376,18 @@ index 796c846..d03ba49 100644
  
  // ── Stage 2 idle-loop elision: disturbance epoch + skip counters ─────────────
  // Bumped whenever something happens that could change a watched poll value or
-@@ -742,16 +745,24 @@ extern "C" void runtime_tick(uint32_t cycles) {
+@@ -700,6 +703,10 @@ static inline void drain_dma_steal(gba::GbaBus* bus, gba::GbaPpu* ppu) {
+ // so it is left unchanged here.
+ extern "C" void runtime_mmio_catch_up(void) {
+     if (g_session_execution) return; // owner has already advanced all devices
++    // A host hook run from tick_devices (vblank, frame start) may read MMIO. The
++    // pending cycles are being materialized right then, and are cleared only
++    // afterwards: ticking them again would run the same hook without end.
++    if (g_in_device_tick) return;
+     // A shadow/transactional re-run must not materialize the real machine's
+     // pending time. The bus observer will reject or diagnose the MMIO access;
+     // flushing here first would irreversibly advance PPU/audio/timers despite
+@@ -742,16 +749,24 @@ extern "C" void runtime_tick(uint32_t cycles) {
      auto* ppu = gbarecomp::g_active_ppu;
      if (!bus || !ppu || cycles == 0) return;
  
@@ -8403,7 +8414,7 @@ index 796c846..d03ba49 100644
                  g_host_service_hook();
                  last_service = now;
              }
-@@ -1031,6 +1042,10 @@ void runtime_set_host_service_hook(std::function<void()> h) {
+@@ -1031,6 +1046,10 @@ void runtime_set_host_service_hook(std::function<void()> h) {
      g_host_service_hook = std::move(h);
  }
  
