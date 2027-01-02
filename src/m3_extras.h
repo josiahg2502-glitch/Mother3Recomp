@@ -56,6 +56,18 @@ inline constexpr std::array<Item, kCount> kItems{{
     {"m3_run", "m3.run", "Speed", "Run with B", "Without charging first: a press of B starts it, or it lasts as long as B is held.", 0, 2, kRuns},
     {"m3_sort", "m3.sort", "Speed", "Sort goods with SELECT", "In the Goods menu: food and cures first, then what helps in fights and what can be worn.", 1, 1, nullptr},
 }};
+// The HD view and the sounds around the player are built for Windows only, and these change nothing else.
+constexpr bool works(Extra e) {
+#if defined(_WIN32)
+    return (void)e, true;
+#else
+    switch (e) {
+    case kLook: case kFigures: case kLetters: case kStage: case kBattleLight: case kWater: case kPlaces: case kEcho:
+    case kScenes: case kTimes: case kWeather: case kWind: case kCards: case kTextSize: case kCalm: case kColorHelp: return false;
+    default: return true;
+    }
+#endif
+}
 inline std::array<std::atomic<int>, kCount>& values() {
     static std::array<std::atomic<int>, kCount> v{};
     static const bool ready = [] {

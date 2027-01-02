@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <utility>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,10 @@
 #include "game_launcher_boot.h"
 #endif
 
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define M3_MOBILE 1
+#endif
+
 extern "C" const unsigned kDispatchTableLen;
 
 #if defined(_WIN32)
@@ -163,6 +168,10 @@ void mother3_vblank() {
         m3settings::save(m3_exe_dir(), s);
     }
     if (auto* bus = gbarecomp::active_bus()) {
+#if defined(M3_MOBILE)
+        // Elsewhere input_frame does this; here it would take the touches from the on-screen buttons.
+        if (!m3page::shown()) m3handy::frame(bus->io().host_keyinput());
+#endif
         m3page::tick(bus->io().host_keyinput());
         m3bonus::tick(bus->io().host_keyinput());
     }
@@ -294,11 +303,26 @@ void set_hdr(bool on) {
 }
 #endif
 
+// Rows that would change nothing here. On a phone there is no mouse or window title, the Activity
+// is the launcher, and the view has a fixed size.
+bool row_works(const char* key) {
+#if defined(M3_MOBILE)
+    for (const char* k : {"m3.mouse_controls", "m3.mouse_cursor", "m3.mouse_rings", "m3.skip_logos", "m3.show_launcher",
+                          "m3.live_title", "m3.camera_zoom"})
+        if (!std::strcmp(key, k)) return false;
+#endif
+    (void)key;
+    return true;
+}
+
 // The menu's own rows, then the extras, each beside its section.
 const std::vector<RecompRuntimeUiItem>& ui_items() {
     static const auto items = [] {
-        std::vector<RecompRuntimeUiItem> v(std::begin(kMother3ExtraUiItems), std::end(kMother3ExtraUiItems));
+        std::vector<RecompRuntimeUiItem> v;
+        for (const auto& i : kMother3ExtraUiItems)
+            if (row_works(i.key)) v.push_back(i);
         for (const auto& e : m3extras::kItems) {
+            if (!m3extras::works(m3extras::Extra(&e - m3extras::kItems.data()))) continue;
             auto at = std::find_if(v.rbegin(), v.rend(), [&](const auto& i) { return !std::strcmp(i.section, e.section); });
             auto place = at == v.rend() ? v.end() - 1 : at.base();
             if (const int n = int(&e - m3extras::kItems.data()); n < m3extras::kFirst)
@@ -619,6 +643,17 @@ int mother3_ui_action(const char* key) {
     return 0;
 }
 
+#if defined(M3_MOBILE)
+// What the pages and the combo test show. Without it they would hold the game on an unchanged picture.
+void (*g_next_overlay)(gbarecomp::HostOverlay*) = nullptr;
+void mother3_mobile_overlay(gbarecomp::HostOverlay* overlay) {
+    m3combo::render_overlay(overlay);
+    m3bonus::render_overlay(overlay);
+    m3page::render_overlay(overlay);
+    if (g_next_overlay) g_next_overlay(overlay);  // RetroAchievements notices, on top
+}
+#endif
+
 void (*g_next_ext_view)(const gbarecomp::ExtendedViewFrameInfo*) = nullptr;
 void mother3_extended_view(const gbarecomp::ExtendedViewFrameInfo* info) {
     const bool field_now = m3widescreen::in_field();
@@ -821,21 +856,25 @@ static void configure_audio(const m3settings::Settings& settings) {
     // Doorknob D25: the Audio setting turns the shadow mixer on (with the
     // D21 lower-latency buffering) or off. Values already in the
     // environment win, so test scripts and old shortcuts keep working.
+    // Android starts the game again in the same process, so a value set here
+    // for an earlier game is ours to change, not the environment's.
     const bool doorknob = settings.audio == m3settings::kAudioDoorknob;
-    auto set_default = [](const char* name, const char* value) {
-        if (std::getenv(name)) return;
+    static std::set<std::string> ours;
+    auto set_default = [](const char* name, const char* value) {  // null: back to the engine's own
+        if (std::getenv(name) && !ours.count(name)) return;
 #if defined(_WIN32)
-        _putenv_s(name, value);
+        _putenv_s(name, value ? value : "");
 #else
-        setenv(name, value, 0);
+        if (value) setenv(name, value, 1);
+        else unsetenv(name);
 #endif
+        if (value) ours.insert(name);
+        else ours.erase(name);
     };
     set_default("GBARECOMP_AUDIO_SHADOW", doorknob ? "1" : "0");
-    if (doorknob) {
-        set_default("GBARECOMP_AUDIO_TARGET_MS", "60");  // 40 ran dry at the first hitch of a busy PC
-        set_default("GBARECOMP_AUDIO_SAMPLES", "512");
-        set_default("GBARECOMP_AUDIO_PREROLL_MS", "0");
-    }
+    set_default("GBARECOMP_AUDIO_TARGET_MS", doorknob ? "60" : nullptr);  // 40 ran dry at the first hitch of a busy PC
+    set_default("GBARECOMP_AUDIO_SAMPLES", doorknob ? "512" : nullptr);
+    set_default("GBARECOMP_AUDIO_PREROLL_MS", doorknob ? "0" : nullptr);
     std::fprintf(stderr, "[mother3:audio] %s\n",
                  doorknob ? "Doorknob (shadow mixer, low-latency buffering)"
                  : settings.audio == m3settings::kAudioHqPatch ? "HQ patch (legacy)"
@@ -1105,9 +1144,12 @@ int mother3_main(int argc, char** argv) {
 #endif
         if (saved.camera_zoom > 0) g_m3_view_dirty = true;
     }
-#if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
-    m3mouse::install();
     gbarecomp::g_host_keys = &m3ease::keys;
+#if defined(M3_MOBILE)
+    g_next_overlay = opts.host_overlay;
+    opts.host_overlay = &mother3_mobile_overlay;
+#else
+    m3mouse::install();
     opts.input_frame = [](const gbarecomp::TouchFrameInfo* frame) -> std::uint16_t {
         if (m3page::shown()) return 0x3FF;
         m3handy::frame(frame->host_keyinput);
