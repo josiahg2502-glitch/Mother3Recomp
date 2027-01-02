@@ -12,7 +12,7 @@ index 2ef9047..cf0eca1 100644
      # Reusing that target keeps SDLActivity's libSDL2.so as the single backend.
      set(GBARECOMP_SDL2_OK TRUE)
 diff --git a/platform/android/gbarecomp-app.gradle b/platform/android/gbarecomp-app.gradle
-index 0201eeb..2133a50 100644
+index 0201eeb..3b4b64d 100644
 --- a/platform/android/gbarecomp-app.gradle
 +++ b/platform/android/gbarecomp-app.gradle
 @@ -8,6 +8,7 @@
@@ -32,7 +32,26 @@ index 0201eeb..2133a50 100644
  def platformRoot = new File(engineRoot, "platform/android")
  def sdlRoot = new File(platformRoot, "third_party/SDL")
  if (!new File(sdlRoot, "CMakeLists.txt").isFile())
-@@ -104,6 +107,7 @@ android {
+@@ -89,12 +92,16 @@ if (abiOverride) {
+ 
+ android {
+     namespace g.namespace ?: g.applicationId
+-    compileSdk 35
+-    ndkVersion "27.1.12297006"
++    compileSdk 37
++    buildFeatures { resValues true }
++    // r28 and later align libraries for 16 KB pages; r27 builds do not load there.
++    ndkVersion "30.0.16248370"
+ 
+     defaultConfig {
+         applicationId g.applicationId
+         minSdk 28
++        // 36 turns on predictive back, which skips the key events SDL and the
++        // setup screens handle; move on once they use the new callbacks.
+         targetSdk 35
+         // Release scripts stamp the version (-PgbaVersionName / -PgbaVersionCode).
+         versionCode(((prop("gbaVersionCode", "GBARECOMP_VERSION_CODE") ?: g.versionCode) as String) as int)
+@@ -104,6 +111,7 @@ android {
              gbaTitle: g.title,
              gbaRomLabel: g.romLabel ?: "${g.title} ROM",
              gbaRomSha1: romShas.join(","),
@@ -40,7 +59,7 @@ index 0201eeb..2133a50 100644
              gbaRomSize: "${g.romSize}",
              gbaRomFile: g.romFile,
              gbaBiosRequired: "${g.biosRequired ?: false}",
-@@ -115,7 +119,8 @@ android {
+@@ -115,7 +123,8 @@ android {
              gbaGyro: "${g.gyro ?: false}",
          ]
  
@@ -50,7 +69,7 @@ index 0201eeb..2133a50 100644
              cmake {
                  // Generated guest shards are huge; bound concurrent compiles so
                  // a build cannot exhaust host memory (-PgbaNativeJobs=N).
-@@ -138,6 +143,7 @@ android {
+@@ -138,6 +147,7 @@ android {
                  cppFlags "-O2"
                  targets "main"
              }
@@ -58,7 +77,7 @@ index 0201eeb..2133a50 100644
          }
      }
  
-@@ -171,10 +177,12 @@ android {
+@@ -171,10 +181,12 @@ android {
          }
      }
  
@@ -75,7 +94,7 @@ index 0201eeb..2133a50 100644
          }
      }
  
-@@ -185,6 +193,7 @@ android {
+@@ -185,6 +197,7 @@ android {
                              new File(platformRoot, "java")]
              res.srcDirs = [new File(platformRoot, "res"), file("src/main/res")]
              assets.srcDirs = [stagedPayload]
@@ -83,6 +102,22 @@ index 0201eeb..2133a50 100644
          }
          debug {
              manifest.srcFile new File(platformRoot, "debug/AndroidManifest.xml")
+@@ -270,10 +283,11 @@ tasks.named("preBuild").configure { dependsOn("verifyNoPrivateAssets") }
+ // builds keep AGP's app-<buildType>.apk), so it cannot be attached to a
+ // release by mistake.
+ if (privateRomPath != null || privateBiosPath != null) {
+-    android.applicationVariants.configureEach { variant ->
+-        variant.outputs.configureEach { output ->
+-            output.outputFileName =
+-                "${g.variant}-${variant.versionName}-${variant.buildType.name}-PRIVATE-rom-included.apk"
++    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
++        variant.outputs.each { output ->
++            output.outputFileName.set(output.versionName.map {
++                "${g.variant}-${it}-${variant.buildType}-PRIVATE-rom-included.apk".toString()
++            })
+         }
+     }
+ }
 diff --git a/platform/android/java/org/gbarecomp/GbaGameActivity.java b/platform/android/java/org/gbarecomp/GbaGameActivity.java
 index 6e36782..d515b18 100644
 --- a/platform/android/java/org/gbarecomp/GbaGameActivity.java
@@ -233,7 +268,7 @@ index 4f84b9e..759850b 100644
 +
  }
 diff --git a/platform/android/java/org/gbarecomp/GbaSetupActivity.java b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
-index 6309d91..835defb 100644
+index 6309d91..6382ae9 100644
 --- a/platform/android/java/org/gbarecomp/GbaSetupActivity.java
 +++ b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
 @@ -17,12 +17,15 @@ import android.view.Gravity;
@@ -260,7 +295,7 @@ index 6309d91..835defb 100644
      private static final String SETUP_PREFERENCES = "setup";
      private static final String SKIP_LAUNCHER_ON_BOOT = "skip_launcher_on_boot";
      private static final long BIOS_SIZE = 16 * 1024;
-@@ -58,9 +62,68 @@ public class GbaSetupActivity extends Activity {
+@@ -58,9 +62,69 @@ public class GbaSetupActivity extends Activity {
      private Button playButton;
      private Button biosButton;
      private Button romButton;
@@ -268,6 +303,7 @@ index 6309d91..835defb 100644
      private CheckBox skipLauncherCheck;
      private boolean biosReady;
      private boolean romReady;
++    private boolean busy;  // a file is being imported or patched
 +    private boolean showingSetup;  // the game asked for the setup screen while ready
 +
 +    protected void addGameActions(LinearLayout preferences) {}
@@ -329,7 +365,7 @@ index 6309d91..835defb 100644
  
      /** The Activity that runs the game; games may override. */
      protected Class<?> gameActivityClass() {
-@@ -73,13 +136,13 @@ public class GbaSetupActivity extends Activity {
+@@ -73,13 +137,13 @@ public class GbaSetupActivity extends Activity {
          config = GbaGameConfig.load(this);
          setRequestedOrientation(GbaGameActivity.orientationFor(config.orientation));
          if (hasBundledPrivateAssets()) {
@@ -345,7 +381,7 @@ index 6309d91..835defb 100644
          if (!ready()) return;
          if (getIntent().getBooleanExtra(EXTRA_AUTOSTART, false)) {
              startActivity(new Intent(this, gameActivityClass()));
-@@ -94,6 +157,7 @@ public class GbaSetupActivity extends Activity {
+@@ -94,6 +158,7 @@ public class GbaSetupActivity extends Activity {
          if (playButton != null) {
              setContentView(buildContent());
              refreshStatus();
@@ -353,7 +389,7 @@ index 6309d91..835defb 100644
          }
      }
  
-@@ -120,7 +184,25 @@ public class GbaSetupActivity extends Activity {
+@@ -120,24 +185,31 @@ public class GbaSetupActivity extends Activity {
      protected void onActivityResult(int requestCode, int resultCode, Intent data) {
          super.onActivityResult(requestCode, resultCode, data);
          if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
@@ -366,13 +402,9 @@ index 6309d91..835defb 100644
 +            worker.execute(() -> {
 +                try {
 +                    applyRomPatch(patch);
-+                    runOnUiThread(() -> { setBusy(false, null); refreshStatus(); showHomeIfReady(); });
++                    runOnUiThread(() -> importDone(null, null));
 +                } catch (Exception error) {
-+                    runOnUiThread(() -> {
-+                        setBusy(false, null);
-+                        refreshStatus();
-+                        showError("Patch not accepted", error.getMessage());
-+                    });
++                    runOnUiThread(() -> importDone("Patch not accepted", error.getMessage()));
 +                }
 +            });
 +            return;
@@ -380,15 +412,27 @@ index 6309d91..835defb 100644
          final boolean bios = requestCode == PICK_BIOS;
          final Uri uri = data.getData();
          setBusy(true, bios ? "Checking BIOS…" : "Checking ROM…");
-@@ -130,6 +212,7 @@ public class GbaSetupActivity extends Activity {
-                 runOnUiThread(() -> {
-                     setBusy(false, null);
-                     refreshStatus();
-+                    showHomeIfReady();
-                 });
+         worker.execute(() -> {
+             try {
+                 installVerifiedAsset(uri, bios);
+-                runOnUiThread(() -> {
+-                    setBusy(false, null);
+-                    refreshStatus();
+-                });
++                runOnUiThread(() -> importDone(null, null));
              } catch (Exception error) {
-                 runOnUiThread(() -> {
-@@ -198,6 +281,11 @@ public class GbaSetupActivity extends Activity {
+-                runOnUiThread(() -> {
+-                    setBusy(false, null);
+-                    refreshStatus();
+-                    showError(bios ? "BIOS not accepted" : "ROM not accepted",
+-                        error.getMessage());
+-                });
++                runOnUiThread(() -> importDone(
++                    bios ? "BIOS not accepted" : "ROM not accepted", error.getMessage()));
+             }
+         });
+     }
+@@ -198,6 +270,11 @@ public class GbaSetupActivity extends Activity {
          romButton.setOnClickListener(view -> pickFile(PICK_ROM));
          romCard.addView(romStatus, margins(-1, -2, 0, dp(4), 0, dp(4)));
          romCard.addView(romButton, margins(-1, dp(48), 0, 0, 0, 0));
@@ -400,7 +444,7 @@ index 6309d91..835defb 100644
          assets.addView(romCard, vertical ? margins(-1, -2, 0, dp(6), 0, dp(6))
                                           : weightedMargins(1, dp(8), 0, dp(8), 0));
  
-@@ -226,21 +314,65 @@ public class GbaSetupActivity extends Activity {
+@@ -226,21 +303,65 @@ public class GbaSetupActivity extends Activity {
          privacy.setGravity(Gravity.CENTER);
          root.addView(privacy, margins(-1, -2, 0, 0, 0, 0));
  
@@ -478,7 +522,7 @@ index 6309d91..835defb 100644
              ? margins(-2, -2, 0, 0, 0, dp(8)) : weightedMargins(1, 0, 0, dp(18), 0));
  
          playButton = actionButton("PLAY");
-@@ -249,7 +381,7 @@ public class GbaSetupActivity extends Activity {
+@@ -249,7 +370,7 @@ public class GbaSetupActivity extends Activity {
          playButton.setOnClickListener(view -> launchGame());
          footer.addView(playButton, margins(vertical ? -1 : dp(360), dp(58), 0, 0, 0, 0));
  
@@ -487,7 +531,7 @@ index 6309d91..835defb 100644
              LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
          return page;
      }
-@@ -297,11 +429,23 @@ public class GbaSetupActivity extends Activity {
+@@ -297,13 +418,27 @@ public class GbaSetupActivity extends Activity {
  
      private File biosFile() { return new File(getFilesDir(), "bios/gba_bios.bin"); }
      private File romFile() { return new File(getFilesDir(), "roms/" + config.romFile); }
@@ -506,13 +550,27 @@ index 6309d91..835defb 100644
 +            setAssetStatus(romStatus, romButton, romReady, "ROM", true);
 +        }
 +        if (patchButton != null) {
-+            patchButton.setEnabled(sourceReady);
++            patchButton.setEnabled(!busy && sourceReady);
 +            patchButton.setAlpha(sourceReady ? 1.0f : 0.45f);
 +        }
          setAssetStatus(biosStatus, biosButton, biosReady, "BIOS", config.biosRequired);
-         playButton.setEnabled(ready());
+-        playButton.setEnabled(ready());
++        biosButton.setEnabled(!busy);
++        romButton.setEnabled(!busy);
++        playButton.setEnabled(!busy && ready());
          playButton.setAlpha(playButton.isEnabled() ? 1.0f : 0.35f);
-@@ -349,11 +493,99 @@ public class GbaSetupActivity extends Activity {
+ 
+         if (config.showGyroStatus) {
+@@ -340,7 +475,7 @@ public class GbaSetupActivity extends Activity {
+     }
+ 
+     private void launchGame() {
+-        if (!ready()) return;
++        if (busy || !ready()) return;
+         getSharedPreferences(SETUP_PREFERENCES, MODE_PRIVATE).edit()
+             .putBoolean(SKIP_LAUNCHER_ON_BOOT,
+                 skipLauncherCheck == null || skipLauncherCheck.isChecked())
+@@ -349,11 +484,99 @@ public class GbaSetupActivity extends Activity {
      }
  
      private boolean skipLauncherOnBoot() {
@@ -520,9 +578,8 @@ index 6309d91..835defb 100644
 -            .getBoolean(SKIP_LAUNCHER_ON_BOOT, true);
 +        return supportsAutomaticLaunch() && getSharedPreferences(SETUP_PREFERENCES, MODE_PRIVATE)
 +            .getBoolean(SKIP_LAUNCHER_ON_BOOT, false);
-     }
- 
--    private boolean hasBundledPrivateAssets() {
++    }
++
 +    private boolean touchPadVisible() {
 +        if (getSharedPreferences("touch", MODE_PRIVATE).contains("pad_visible"))
 +            return getSharedPreferences("touch", MODE_PRIVATE)
@@ -608,14 +665,15 @@ index 6309d91..835defb 100644
 +    protected void onBundledAssets() {
 +        startActivity(new Intent(this, gameActivityClass()));
 +        finish();
-+    }
-+
+     }
+ 
+-    private boolean hasBundledPrivateAssets() {
 +    /** True when this APK carries the verified ROM (and BIOS) as private assets. */
 +    protected boolean hasBundledPrivateAssets() {
          try (InputStream rom = getAssets().open("payload/roms/" + config.romFile)) {
              if (rom.read() < 0) return false;
          } catch (IOException ignored) {
-@@ -371,8 +603,7 @@ public class GbaSetupActivity extends Activity {
+@@ -371,8 +594,7 @@ public class GbaSetupActivity extends Activity {
              throws IOException, NoSuchAlgorithmException {
          String displayName = displayName(uri);
          long expectedSize = bios ? BIOS_SIZE : config.romSize;
@@ -625,7 +683,7 @@ index 6309d91..835defb 100644
          if (directory != null && !directory.isDirectory() && !directory.mkdirs()) {
              throw new IOException("Could not create the private game directory.");
          }
-@@ -397,14 +628,18 @@ public class GbaSetupActivity extends Activity {
+@@ -397,24 +619,120 @@ public class GbaSetupActivity extends Activity {
              throw error;
          }
          String actual = toHex(digest.digest());
@@ -641,15 +699,23 @@ index 6309d91..835defb 100644
                  "%s is not the supported clean %s dump.\n\nSize: %,d bytes (expected %,d)\nSHA-1: %s",
                  displayName, bios ? "GBA BIOS" : config.romLabel, total, expectedSize, actual));
          }
+-        if (destination.exists() && !destination.delete()) {
+-            temporary.delete();
+-            throw new IOException("Could not replace the previously imported file.");
 +        File destination = bios ? biosFile() : patchSource ? sourceRomFile() : romFile();
-         if (destination.exists() && !destination.delete()) {
-             temporary.delete();
-             throw new IOException("Could not replace the previously imported file.");
-@@ -413,6 +648,90 @@ public class GbaSetupActivity extends Activity {
-             copyFile(temporary, destination);
-             temporary.delete();
++        replaceFile(temporary, destination);
++        if (patchSource) {
++            File playable = File.createTempFile("import-", ".tmp", directory);
++            try {
++                copyFile(destination, playable);
++            } catch (IOException error) {
++                playable.delete();
++                throw error;
++            }
++            replaceFile(playable, romFile());
          }
-+        if (patchSource) copyFile(destination, romFile());
+-        if (!temporary.renameTo(destination)) {
+-            copyFile(temporary, destination);
 +        if (!bios) clearSuspendMarker();
 +    }
 +
@@ -674,16 +740,11 @@ index 6309d91..835defb 100644
 +        try (FileOutputStream output = new FileOutputStream(temporary)) {
 +            output.write(patched);
 +            output.getFD().sync();
++        } catch (IOException error) {
+             temporary.delete();
++            throw error;
 +        }
-+        // rename() replaces the old ROM in one step; deleting it first left a
-+        // moment (or, if the rename then failed, a state) with no ROM at all.
-+        if (!temporary.renameTo(destination)) {
-+            try {
-+                copyFile(temporary, destination);
-+            } finally {
-+                temporary.delete();
-+            }
-+        }
++        replaceFile(temporary, destination);
 +        clearSuspendMarker();
 +    }
 +
@@ -732,12 +793,38 @@ index 6309d91..835defb 100644
 +            if ((long) output.size() + read > limit)
 +                throw new IOException("Patch files must be 16 MiB or smaller.");
 +            output.write(buffer, 0, read);
-+        }
+         }
      }
  
++    /**
++     * Puts a complete, synced file in place in one step. The old file stays as
++     * it was until then, and stays for good when the replacement fails: the
++     * screen takes a file of the right size for a verified one.
++     */
++    private static void replaceFile(File temporary, File destination) throws IOException {
++        if (temporary.renameTo(destination)) return;
++        temporary.delete();
++        throw new IOException("Could not replace " + destination.getName() + ". The previous file is unchanged.");
++    }
++
      private static void copyFile(File source, File destination) throws IOException {
-@@ -442,6 +761,8 @@ public class GbaSetupActivity extends Activity {
+         try (FileInputStream input = new FileInputStream(source);
+              FileOutputStream output = new FileOutputStream(destination)) {
+@@ -439,9 +757,21 @@ public class GbaSetupActivity extends Activity {
+         return "selected file";
+     }
+ 
++    /** Ends an import on the UI thread; a null title means it worked. */
++    private void importDone(String errorTitle, String message) {
++        if (isFinishing() || isDestroyed()) return;
++        setBusy(false, null);
++        refreshStatus();
++        if (errorTitle == null) showHomeIfReady();
++        else showError(errorTitle, message);
++    }
++
      private void setBusy(boolean busy, String label) {
++        this.busy = busy;
          biosButton.setEnabled(!busy);
          romButton.setEnabled(!busy);
 +        if (patchButton != null)
@@ -745,7 +832,7 @@ index 6309d91..835defb 100644
          playButton.setEnabled(!busy && ready());
          if (busy && label != null) {
              infoStatus.setText(label);
-@@ -458,18 +779,33 @@ public class GbaSetupActivity extends Activity {
+@@ -458,18 +788,33 @@ public class GbaSetupActivity extends Activity {
      }
  
      private void enterImmersiveMode() {
@@ -8356,7 +8443,7 @@ index 275663f..0a4738d 100644
          "pc=0x%08X is forbidden; use verified AOT coverage.\n",path,pc);
      runtime_trace_dump_recent(96);
 diff --git a/src/runtime/runtime_bus_bridge.cpp b/src/runtime/runtime_bus_bridge.cpp
-index 796c846..d03ba49 100644
+index 796c846..8dd12b6 100644
 --- a/src/runtime/runtime_bus_bridge.cpp
 +++ b/src/runtime/runtime_bus_bridge.cpp
 @@ -69,6 +69,8 @@ extern "C" unsigned long long g_prof_scanline_count = 0;
@@ -8376,7 +8463,18 @@ index 796c846..d03ba49 100644
  
  // ── Stage 2 idle-loop elision: disturbance epoch + skip counters ─────────────
  // Bumped whenever something happens that could change a watched poll value or
-@@ -742,16 +745,24 @@ extern "C" void runtime_tick(uint32_t cycles) {
+@@ -700,6 +703,10 @@ static inline void drain_dma_steal(gba::GbaBus* bus, gba::GbaPpu* ppu) {
+ // so it is left unchanged here.
+ extern "C" void runtime_mmio_catch_up(void) {
+     if (g_session_execution) return; // owner has already advanced all devices
++    // A host hook run from tick_devices (vblank, frame start) may read MMIO. The
++    // pending cycles are being materialized right then, and are cleared only
++    // afterwards: ticking them again would run the same hook without end.
++    if (g_in_device_tick) return;
+     // A shadow/transactional re-run must not materialize the real machine's
+     // pending time. The bus observer will reject or diagnose the MMIO access;
+     // flushing here first would irreversibly advance PPU/audio/timers despite
+@@ -742,16 +749,24 @@ extern "C" void runtime_tick(uint32_t cycles) {
      auto* ppu = gbarecomp::g_active_ppu;
      if (!bus || !ppu || cycles == 0) return;
  
@@ -8403,7 +8501,7 @@ index 796c846..d03ba49 100644
                  g_host_service_hook();
                  last_service = now;
              }
-@@ -1031,6 +1042,10 @@ void runtime_set_host_service_hook(std::function<void()> h) {
+@@ -1031,6 +1046,10 @@ void runtime_set_host_service_hook(std::function<void()> h) {
      g_host_service_hook = std::move(h);
  }
  
@@ -8414,6 +8512,38 @@ index 796c846..d03ba49 100644
  void runtime_set_frame_start_hook(std::function<void()> h) {
      g_frame_start_hook = std::move(h);
  }
+diff --git a/src/runtime/suspend_guard.h b/src/runtime/suspend_guard.h
+index 9ba0bf2..587b461 100644
+--- a/src/runtime/suspend_guard.h
++++ b/src/runtime/suspend_guard.h
+@@ -26,10 +26,23 @@ inline bool write_suspend_marker(const std::string& marker, const std::string& s
+                                  std::uint64_t frame) {
+     const auto fingerprint = suspend_battery_fingerprint(save);
+     if (fingerprint.empty()) return false;
+-    std::ofstream file(marker, std::ios::trunc);
+-    file << frame << '\n' << fingerprint << '\n';
+-    file.flush();
+-    return static_cast<bool>(file);
++    // Through a temporary file: an app killed in the middle would otherwise
++    // leave a cut marker, and the state beside it would not be resumed.
++    const std::string temporary = marker + ".tmp";
++    std::error_code ec;
++    {
++        std::ofstream file(temporary, std::ios::trunc);
++        file << frame << '\n' << fingerprint << '\n';
++        file.close();
++        if (!file) {
++            std::filesystem::remove(temporary, ec);
++            return false;
++        }
++    }
++    std::filesystem::rename(temporary, marker, ec);
++    if (!ec) return true;
++    std::filesystem::remove(temporary, ec);
++    return false;
+ }
+ 
+ inline bool suspend_marker_matches_battery(const std::string& marker,
 diff --git a/tests/bus/test_main.cpp b/tests/bus/test_main.cpp
 index 3b5843e..299cc02 100644
 --- a/tests/bus/test_main.cpp

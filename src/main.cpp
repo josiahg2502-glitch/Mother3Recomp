@@ -24,18 +24,16 @@
 #include "m3_settings.h"
 #include "m3_setup.h"
 #include "m3_smooth.h"
-#if defined(_WIN32)
-#include "m3_hd2d.h"
-#include "m3_switch.h"
 #include "m3_bonus.h"
 #include "m3_extras.h"
 #include "m3_rumble.h"
-#if defined(_WIN32)
-#include "m3_ambience.h"
-#endif
-#include "m3_hdr.h"
 #include "host_window.h"
 #include "touch_input.h"
+#if defined(_WIN32)
+#include "m3_hd2d.h"
+#include "m3_switch.h"
+#include "m3_ambience.h"
+#include "m3_hdr.h"
 #endif
 #include "gba_ppu.h"
 #include "gba_bus.h"
@@ -306,7 +304,7 @@ const std::vector<RecompRuntimeUiItem>& ui_items() {
             if (const int n = int(&e - m3extras::kItems.data()); n < m3extras::kFirst)
                 place = std::find_if(v.begin(), v.end(), [&](const auto& i) { return !std::strcmp(i.section, e.section); }) + n;
             v.insert(place, {e.ui, e.section, e.label, e.help, e.names ? RECOMP_RUNTIME_UI_CHOICE : RECOMP_RUNTIME_UI_BOOL, 0,
-                             e.most, 1, e.names, e.names ? e.most + 1 : 0, nullptr});
+                             e.most, 1, e.names, e.names ? std::size_t(e.most + 1) : 0, nullptr});
         }
         return v;
     }();

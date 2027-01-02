@@ -39,8 +39,12 @@ final class SessionArchive {
             .format(new Date(log.lastModified()));
         File dir = new File(root, stamp);
         if (dir.exists()) return;  // this session is archived already
-        if (!dir.mkdirs()) {
-            Log.w(TAG, "cannot create " + dir);
+        // Filled under another name: an app killed in the middle copies
+        // again at the next start rather than taking a cut archive for a whole one.
+        File partial = new File(root, "partial");
+        delete(partial);
+        if (!partial.mkdirs()) {
+            Log.w(TAG, "cannot create " + partial);
             return;
         }
         List<File> files = new ArrayList<>();
@@ -50,11 +54,19 @@ final class SessionArchive {
         if (reports != null) files.addAll(Arrays.asList(reports));
         for (File file : files) {
             if (file.length() > MAX_FILE_BYTES) continue;
+            File copied = new File(partial, file.getName());
             try {
-                copy(file, new File(dir, file.getName()));
+                copy(file, copied);
             } catch (IOException e) {
+                // The game is about to start its log over: keep what can be kept.
                 Log.w(TAG, "cannot archive " + file.getName(), e);
+                copied.delete();
             }
+        }
+        if (!partial.renameTo(dir)) {
+            Log.w(TAG, "cannot create " + dir);
+            delete(partial);
+            return;
         }
         prune(root);
     }
@@ -64,13 +76,16 @@ final class SessionArchive {
         if (names == null || names.length <= KEEP) return;
         Arrays.sort(names);  // yyyyMMdd-HHmmss sorts by time
         for (int i = 0; i < names.length - KEEP; ++i) {
-            File dir = new File(root, names[i]);
-            File[] children = dir.listFiles();
-            if (children != null) {
-                for (File child : children) child.delete();
-            }
-            dir.delete();
+            delete(new File(root, names[i]));
         }
+    }
+
+    private static void delete(File dir) {
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) child.delete();
+        }
+        dir.delete();
     }
 
     private static void copy(File from, File to) throws IOException {

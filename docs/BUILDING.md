@@ -1,6 +1,8 @@
 # Building from source
 
-Use CMake, Ninja, a C++20 compiler and SDL2 development libraries. Android also requires Java 17 and the Android SDK/NDK; see the [Android repository](https://github.com/josiahg2502-glitch/Mother3Recomp-Android).
+Use CMake, Ninja, a C++20 compiler and SDL2 development libraries. Android also requires Java 17 and the Android SDK (platform 37, NDK 30.0.16248370, CMake 3.22.1); Gradle comes with `android/gradlew`.
+
+`tools/build-android.sh --rom <rom.gba> --bios <gba_bios.bin>` builds the APK from your own files. `python3 tools/check_apk_alignment.py <apk>` checks that its libraries load on devices with 16 KB pages.
 
 ## Current desktop source
 

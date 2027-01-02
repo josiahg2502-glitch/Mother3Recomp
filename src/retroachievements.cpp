@@ -529,22 +529,25 @@ void ra_savestate_written(const char* path) {
             data = g_pending_progress;  // not applied yet: keep it with the state
         }
     }
+    // The state is new already and the sidecar there belongs to the old one.
+    // Without a sidecar progress is reset on load; the old one would bring the
+    // counts of another moment, so it goes first, in case the write fails or the
+    // app is killed.
     const std::string sidecar = progress_path(path);
-    if (data.empty()) {
-        std::remove(sidecar.c_str());
-        return;
-    }
+    std::remove(sidecar.c_str());
+    if (data.empty()) return;
     const std::string temp = sidecar + ".tmp";
+    bool written;
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(data.data()),
                   static_cast<std::streamsize>(data.size()));
-        if (!out) {
-            std::remove(temp.c_str());
-            return;
-        }
+        out.close();
+        written = static_cast<bool>(out);
     }
-    std::rename(temp.c_str(), sidecar.c_str());
+    if (written && std::rename(temp.c_str(), sidecar.c_str()) == 0) return;
+    std::fprintf(stderr, "ra: could not save partial progress for %s\n", path);
+    std::remove(temp.c_str());
 }
 
 void ra_savestate_loaded(const char* path) {
