@@ -957,9 +957,14 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
         SDL_GetRendererOutputSize(ren, &out_w, &out_h);
         const int fine = std::clamp(int(std::ceil(std::min(out_w / float(kW), out_h / float(kH)))), 2, 12);
         unsigned wide = 0, high = 0;
+#if defined(_WIN32)
         bool flat = false;
         const std::uint32_t* place = m3hd2d::village(rom.bytes().data(), rom.bytes().size(), kSceneMap, cam_x, cam_y,
                                                      fine <= 3 ? 1 : fine <= 6 ? 2 : 4, frame / 60.f, party.data(), int(party.size()), wide, high, flat);
+#else
+        const bool flat = true;  // the HD view is built for Windows only
+        const std::uint32_t* place = nullptr;
+#endif
 
         ui.window(0, 0, kW, kBarH);
         for (int i = 0; i < kItemCount; ++i) {
@@ -1187,7 +1192,9 @@ Result run(const m3assets::Rom& rom, m3settings::Settings& st, const std::string
     }
     if (page != Page::Main && !shot) leave_page();  // closing the window keeps edits
 
+#if defined(_WIN32)
     m3hd2d::leave_village();
+#endif
     if (live) SDL_DestroyTexture(live);
     if (over) SDL_DestroyTexture(over);
     SDL_DestroyTexture(tex);
