@@ -1,0 +1,39 @@
+name: Android source build
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "src/**"
+      - "patches/**"
+      - "CMakeLists.txt"
+      - "dependencies.lock.json"
+      - "version.txt"
+      - "tools/setup_deps.py"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    # Checks that the app compiles, links and loads on 16 KB pages. Without the
+    # private corpus it runs on the interpreter, so it is not a release build:
+    # those come from tools/build-android.sh.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Prepare pinned source
+        run: python3 tools/setup_deps.py
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug -PgbaNativeJobs=4 --console=plain
+      - name: Check 16 KB page alignment
+        run: python3 tools/check_apk_alignment.py android/app/build/outputs/apk/debug/app-debug.apk

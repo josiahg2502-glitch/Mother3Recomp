@@ -43,15 +43,10 @@ cmake --build "$HOST_BUILD" --target gba_recompile -- -j"$JOBS"
 echo "Generating the MOTHER 3 and BIOS corpora..."
 GBA_RECOMPILE="$HOST_BUILD/gbarecomp_build/gba_recompile" tools/regen.sh "$ROM" "$BIOS"
 
-command -v gradle >/dev/null 2>&1 || {
-  echo "Gradle is required (8.11.x recommended)." >&2
-  exit 5
-}
-
 echo "Building the Android APK..."
 (
   cd "$ROOT/android"
-  gradle :app:assembleRelease -PgbaAbis="$ABIS" -PgbaNativeJobs="$JOBS"
+  ./gradlew :app:assembleRelease -PgbaAbis="$ABIS" -PgbaNativeJobs="$JOBS"
 )
 
 echo
