@@ -19,7 +19,7 @@
     "url": "https://github.com/mstan/recomp-ui.git",
     "revision": "41c88ffea852b970af8d50312620b17404e455ad",
     "patch": "patches/recomp-ui-runtime.patch",
-    "sha256": "ff74bdbd59c3a5833ca062e7291ea409fbeae1dace571b0b3af923c0e94a9394"
+    "sha256": "0de4d2624f680eea05df08304356c760429b6be2d8d7e61bae210319ccb07bf3"
   },
   "third_party/rcheevos": {
     "url": "https://github.com/RetroAchievements/rcheevos.git",
